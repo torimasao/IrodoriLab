@@ -28,38 +28,44 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 //go:embed web/* backend/*.py
 var assets embed.FS
 
 type Config struct {
-	Python             string `json:"python"`
-	SourceDir          string `json:"source_dir"`
-	CacheDir           string `json:"cache_dir"`
-	Checkpoint         string `json:"checkpoint"`
-	Preset             string `json:"preset"`
-	Device             string `json:"device"`
-	CodecDevice        string `json:"codec_device"`
-	Graphs             bool   `json:"graphs"`
-	AllowDownload      bool   `json:"allow_download"`
-	MaxGraphs          int    `json:"max_graphs"`
-	GraphBudgetMiB     int    `json:"graph_budget_mib"`
-	FreeGuardMiB       int    `json:"free_guard_mib"`
-	BucketFrames       int    `json:"bucket_frames"`
-	IdleUnloadSeconds  int    `json:"idle_unload_seconds"`
-	APIEnabled         bool   `json:"api_enabled"`
-	APIBind            string `json:"api_bind"`
-	APIPort            int    `json:"api_port"`
-	APIKey             string `json:"api_key"`
-	APIModelName       string `json:"api_model_name"`
-	APIDefaultFormat   string `json:"api_default_format"`
-	APIAcceptAnyModel  bool   `json:"api_accept_any_model"`
-	APIFallbackVoice   bool   `json:"api_fallback_voice"`
-	APIChunkingEnabled bool   `json:"api_chunking_enabled"`
-	APIChunkMinChars   int    `json:"api_chunk_min_chars"`
-	APITimeoutSeconds  int    `json:"api_timeout_seconds"`
-	APIKeepAlive       bool   `json:"api_keep_alive"`
+	EngineBackend      string  `json:"engine_backend"`
+	Python             string  `json:"python"`
+	SourceDir          string  `json:"source_dir"`
+	CacheDir           string  `json:"cache_dir"`
+	Checkpoint         string  `json:"checkpoint"`
+	Preset             string  `json:"preset"`
+	Device             string  `json:"device"`
+	CodecDevice        string  `json:"codec_device"`
+	Graphs             bool    `json:"graphs"`
+	AllowDownload      bool    `json:"allow_download"`
+	MaxGraphs          int     `json:"max_graphs"`
+	GraphBudgetMiB     int     `json:"graph_budget_mib"`
+	FreeGuardMiB       int     `json:"free_guard_mib"`
+	BucketFrames       int     `json:"bucket_frames"`
+	IdleUnloadSeconds  int     `json:"idle_unload_seconds"`
+	SpeechCppExe       string  `json:"speech_cpp_exe"`
+	SpeechCppModel     string  `json:"speech_cpp_model"`
+	SpeechCppDevice    string  `json:"speech_cpp_device"`
+	SpeechCppThreads   int     `json:"speech_cpp_threads"`
+	FFmpegExe          string  `json:"ffmpeg_exe"`
+	APIEnabled         bool    `json:"api_enabled"`
+	APIBind            string  `json:"api_bind"`
+	APIPort            int     `json:"api_port"`
+	APIKey             string  `json:"api_key"`
+	APIModelName       string  `json:"api_model_name"`
+	APIDefaultFormat   string  `json:"api_default_format"`
+	APIAcceptAnyModel  bool    `json:"api_accept_any_model"`
+	APIFallbackVoice   bool    `json:"api_fallback_voice"`
+	APIChunkingEnabled bool    `json:"api_chunking_enabled"`
+	APIChunkMinChars   int     `json:"api_chunk_min_chars"`
+	APITimeoutSeconds  int     `json:"api_timeout_seconds"`
+	APIKeepAlive       bool    `json:"api_keep_alive"`
 	VoiceMode          string  `json:"voice_mode"`
 	ActiveVoiceSlot    string  `json:"active_voice_slot"`
 	DefaultCaption     string  `json:"default_caption"`
@@ -117,9 +123,12 @@ type App struct {
 	mu                sync.Mutex
 	ops               sync.Mutex
 	apiMu             sync.Mutex
+	speechMu          sync.Mutex
 	cfg               Config
 	state             State
 	worker            *Worker
+	speechSrv         *SpeechServer
+	speechCancel      context.CancelFunc
 	data, host, token string
 	lastSeen          time.Time
 	demo              bool
@@ -201,16 +210,34 @@ func defaultConfig(data string) Config {
 		}
 	}
 	return Config{
+		EngineBackend: "pytorch",
 		Python: py, SourceDir: source, CacheDir: cache, Preset: "mf", Device: "cuda", CodecDevice: "cuda",
 		Graphs: true, MaxGraphs: 2, GraphBudgetMiB: 512, FreeGuardMiB: 2048, IdleUnloadSeconds: 180,
+		SpeechCppExe: detectDefaultSpeechCppExe(data), SpeechCppModel: "irodori-tts-mf:q4_k",
+		SpeechCppDevice: "auto", SpeechCppThreads: 0, FFmpegExe: detectDefaultFFmpegExe(data),
 		APIEnabled: true, APIBind: "127.0.0.1", APIPort: 8088, APIModelName: "irodori-tts",
 		APIDefaultFormat: "wav", APIAcceptAnyModel: true, APIFallbackVoice: true,
 		APIChunkingEnabled: true, APIChunkMinChars: 40, APITimeoutSeconds: 300, APIKeepAlive: true,
 		VoiceMode: "custom", ActiveVoiceSlot: "V-01", DurationScale: 0.85,
 	}
 }
+func normalizeConfigDefaults(c *Config) {
+	if strings.TrimSpace(c.EngineBackend) == "" {
+		c.EngineBackend = "pytorch"
+	}
+	if strings.TrimSpace(c.SpeechCppModel) == "" {
+		c.SpeechCppModel = "irodori-tts-mf:q4_k"
+	}
+	if strings.TrimSpace(c.SpeechCppDevice) == "" {
+		c.SpeechCppDevice = "auto"
+	}
+	if c.DurationScale == 0 {
+		c.DurationScale = 0.85
+	}
+}
 func engineConfigChanged(a, b Config) bool {
-	return a.Python != b.Python ||
+	return a.EngineBackend != b.EngineBackend ||
+		a.Python != b.Python ||
 		a.SourceDir != b.SourceDir ||
 		a.CacheDir != b.CacheDir ||
 		a.Checkpoint != b.Checkpoint ||
@@ -223,9 +250,17 @@ func engineConfigChanged(a, b Config) bool {
 		a.GraphBudgetMiB != b.GraphBudgetMiB ||
 		a.FreeGuardMiB != b.FreeGuardMiB ||
 		a.BucketFrames != b.BucketFrames ||
-		a.IdleUnloadSeconds != b.IdleUnloadSeconds
+		a.IdleUnloadSeconds != b.IdleUnloadSeconds ||
+		a.SpeechCppExe != b.SpeechCppExe ||
+		a.SpeechCppModel != b.SpeechCppModel ||
+		a.SpeechCppDevice != b.SpeechCppDevice ||
+		a.SpeechCppThreads != b.SpeechCppThreads ||
+		a.FFmpegExe != b.FFmpegExe
 }
 func validateConfig(c Config) error {
+	if c.EngineBackend != "pytorch" && c.EngineBackend != "speech_cpp" {
+		return errors.New("Invalid engine backend (use pytorch or speech_cpp)")
+	}
 	if !map[string]bool{"mf": true, "mf_int8": true, "mf_int4": true, "rf_int8": true, "rf_int4": true}[c.Preset] {
 		return errors.New("Unknown model preset")
 	}
@@ -244,13 +279,22 @@ func validateConfig(c Config) error {
 	if c.BucketFrames != 0 && c.BucketFrames != 4 && c.BucketFrames != 8 && c.BucketFrames != 16 {
 		return errors.New("Invalid bucket size")
 	}
-	for _, p := range []string{c.Python, c.SourceDir, c.CacheDir, c.Checkpoint} {
+	for _, p := range []string{c.Python, c.SourceDir, c.CacheDir, c.Checkpoint, c.SpeechCppExe, c.FFmpegExe} {
 		if len(p) > 8192 || strings.ContainsRune(p, 0) {
 			return errors.New("Invalid path")
 		}
 	}
 	if c.Checkpoint != "" && !strings.EqualFold(filepath.Ext(c.Checkpoint), ".safetensors") {
 		return errors.New("Local model must be .safetensors")
+	}
+	if !allowedSpeechModels[c.SpeechCppModel] && !strings.EqualFold(filepath.Ext(c.SpeechCppModel), ".gguf") {
+		return errors.New("Invalid speech.cpp model (choose a supported Irodori-TTS model or a .gguf file)")
+	}
+	if !speechDeviceNameRE.MatchString(c.SpeechCppDevice) {
+		return errors.New("Invalid speech.cpp device name")
+	}
+	if c.SpeechCppThreads < 0 || c.SpeechCppThreads > 64 {
+		return errors.New("speech.cpp threads must be 0 (auto) to 64")
 	}
 	if c.APIBind != "127.0.0.1" && c.APIBind != "0.0.0.0" {
 		return errors.New("API bind address must be 127.0.0.1 or 0.0.0.0")
@@ -320,6 +364,7 @@ func atomicJSON(path string, v any) error {
 }
 func (a *App) shutdown() { a.closeOnce.Do(func() { close(a.closing) }) }
 func (a *App) stopWorker(force bool) {
+	a.stopSpeechServer()
 	a.mu.Lock()
 	w := a.worker
 	if w != nil {
@@ -735,6 +780,7 @@ func (a *App) handler() http.Handler {
 				jsonReply(w, 400, map[string]any{"error": err.Error()})
 				return
 			}
+			a.markSpeechVoicesDirty()
 			jsonReply(w, 200, map[string]any{"ok": true, "slot": slot})
 			return
 		}
@@ -761,6 +807,7 @@ func (a *App) handler() http.Handler {
 				"text":             text,
 				"caption":          cfg.DefaultCaption,
 				"reference":        resolved.Reference,
+				"voice_id":         resolved.VoiceID,
 				"speed":            1.0,
 				"duration_scale":   cfg.DurationScale,
 				"response_format":  cfg.APIDefaultFormat,
@@ -798,9 +845,7 @@ func (a *App) handler() http.Handler {
 			if !decode(w, r, &c) {
 				return
 			}
-			if c.DurationScale == 0 {
-				c.DurationScale = 0.85
-			}
+			normalizeConfigDefaults(&c)
 			if err := validateConfig(c); err != nil {
 				jsonReply(w, 400, map[string]any{"error": err.Error()})
 				return
@@ -906,6 +951,7 @@ func (a *App) handler() http.Handler {
 				jsonReply(w, 400, map[string]any{"error": err.Error()})
 				return
 			}
+			a.markSpeechVoicesDirty()
 			jsonReply(w, 200, map[string]any{"ok": true, "slot": slot})
 		case "/api/voices/delete":
 			var body struct {
@@ -918,6 +964,7 @@ func (a *App) handler() http.Handler {
 				jsonReply(w, 400, map[string]any{"error": err.Error()})
 				return
 			}
+			a.markSpeechVoicesDirty()
 			jsonReply(w, 200, map[string]any{"ok": true})
 		case "/api/voices/audition":
 			var body struct {
@@ -976,9 +1023,27 @@ func (a *App) handler() http.Handler {
 				return
 			}
 			a.mu.Lock()
+			useSpeechCpp := !a.demo && a.cfg.EngineBackend == "speech_cpp"
 			current := a.worker
 			broken := current != nil && current.broken
 			a.mu.Unlock()
+			if useSpeechCpp {
+				voiceID := "none"
+				if body.VoiceMode != "design" {
+					voiceID = body.Slot
+				}
+				a.mu.Lock()
+				a.state.Busy = true
+				a.state.Error = ""
+				a.state.Phase = "starting"
+				a.state.Step = nil
+				a.state.JobStarted = time.Now().UnixMilli()
+				a.state.ProgressAge = 0
+				a.mu.Unlock()
+				a.startSpeechCppUIJob(req, voiceID)
+				jsonReply(w, 202, map[string]any{"ok": true})
+				return
+			}
 			if broken {
 				a.stopWorker(false)
 				current = nil
@@ -1033,9 +1098,34 @@ func (a *App) handler() http.Handler {
 				}
 			}
 			a.mu.Lock()
+			useSpeechCpp := !a.demo && a.cfg.EngineBackend == "speech_cpp"
+			activeSlot := a.cfg.ActiveVoiceSlot
+			voiceMode := a.cfg.VoiceMode
 			current := a.worker
 			broken := current != nil && current.broken
 			a.mu.Unlock()
+			if useSpeechCpp {
+				if diagnosis {
+					a.runSpeechCppDiagnose()
+					jsonReply(w, 202, map[string]any{"ok": true})
+					return
+				}
+				voiceID := "none"
+				if voiceMode != "design" && validSlotID(activeSlot) {
+					voiceID = activeSlot
+				}
+				a.mu.Lock()
+				a.state.Busy = true
+				a.state.Error = ""
+				a.state.Phase = "starting"
+				a.state.Step = nil
+				a.state.JobStarted = time.Now().UnixMilli()
+				a.state.ProgressAge = 0
+				a.mu.Unlock()
+				a.startSpeechCppUIJob(req, voiceID)
+				jsonReply(w, 202, map[string]any{"ok": true})
+				return
+			}
 			if diagnosis || broken {
 				a.stopWorker(false)
 				current = nil
@@ -1074,15 +1164,48 @@ func (a *App) handler() http.Handler {
 			}
 			a.mu.Lock()
 			current := a.worker
+			cancelSpeech := a.speechCancel
 			busy := a.state.Busy
-			if current != nil && busy {
+			if (current != nil || cancelSpeech != nil) && busy {
 				a.state.Phase = "cancelling"
 			}
 			a.mu.Unlock()
 			if current != nil && busy {
 				_ = current.send(map[string]any{"action": "cancel"})
 			}
+			if cancelSpeech != nil && busy {
+				cancelSpeech()
+			}
 			jsonReply(w, 200, map[string]any{"ok": true})
+		case "/api/speech/devices":
+			var body struct {
+				SpeechCppExe string `json:"speech_cpp_exe"`
+			}
+			if !decode(w, r, &body) {
+				return
+			}
+			exe := strings.TrimSpace(body.SpeechCppExe)
+			if exe == "" {
+				a.mu.Lock()
+				exe = a.cfg.SpeechCppExe
+				a.mu.Unlock()
+			}
+			devs, _, err := listSpeechCppDevices(r.Context(), exe)
+			if err != nil {
+				jsonReply(w, 400, map[string]any{"error": err.Error()})
+				return
+			}
+			jsonReply(w, 200, map[string]any{"devices": devs})
+		case "/api/speech/pull":
+			var empty struct{}
+			if !decode(w, r, &empty) {
+				return
+			}
+			if err := a.runSpeechCppPull(); err != nil {
+				jsonReply(w, 400, map[string]any{"error": err.Error()})
+				return
+			}
+			jsonReply(w, 202, map[string]any{"ok": true})
 		case "/api/stop":
 			var empty struct{}
 			if !decode(w, r, &empty) {
@@ -1104,7 +1227,7 @@ func (a *App) handler() http.Handler {
 			if !decode(w, r, &b) {
 				return
 			}
-			if !map[string]bool{"python": true, "source": true, "cache": true, "checkpoint": true, "reference": true}[b.Kind] {
+			if !map[string]bool{"python": true, "source": true, "cache": true, "checkpoint": true, "reference": true, "speech_cpp": true, "ffmpeg": true}[b.Kind] {
 				jsonReply(w, 400, map[string]any{"error": "Invalid picker"})
 				return
 			}
@@ -1211,8 +1334,8 @@ func run() error {
 		if e = json.Unmarshal(b, &cfg); e != nil {
 			configErr = "Invalid config.json: " + e.Error()
 			cfg = defaultConfig(data)
-		} else if cfg.DurationScale == 0 {
-			cfg.DurationScale = 0.85
+		} else {
+			normalizeConfigDefaults(&cfg)
 		}
 	}
 	if err = validateConfig(cfg); err != nil {

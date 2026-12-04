@@ -218,14 +218,23 @@ func TestCancellationIsNotHidden(t *testing.T) {
 }
 func findTestPython(t *testing.T) string {
 	t.Helper()
+	var candidates []string
 	if p := os.Getenv("IRODORI_LAB_PYTHON"); p != "" && exists(p) {
-		return p
+		candidates = append(candidates, p)
 	}
-	py, e := exec.LookPath("python")
-	if e != nil {
-		t.Skip("python not installed")
+	if py, e := exec.LookPath("python"); e == nil {
+		candidates = append(candidates, py)
 	}
-	return py
+	for _, c := range candidates {
+		if strings.Contains(strings.ToLower(c), "windowsapps") {
+			continue
+		}
+		if err := exec.Command(c, "--version").Run(); err == nil {
+			return c
+		}
+	}
+	t.Skip("working python runtime not installed (set IRODORI_LAB_PYTHON to run demo worker tests)")
+	return ""
 }
 func TestWorkerDemoLifecycle(t *testing.T) {
 	py := findTestPython(t)
@@ -506,6 +515,183 @@ func TestNormalizeSourceDir(t *testing.T) {
 	}
 	if got := normalizeSourceDir(root2); got != filepath.Join(root2, "src") {
 		t.Fatalf("src layout mismatch: got %s", got)
+	}
+}
+
+func TestParseSpeechDevices(t *testing.T) {
+	sample := strings.Join([]string{
+		"Vulkan0    gpu   NVIDIA GeForce RTX 3070 Laptop GPU, 8.4 GB, 7.6 GB free",
+		"Vulkan1    igpu  AMD Radeon(TM) Graphics, 17.1 GB, 16.3 GB free",
+		"CPU        cpu   AMD Ryzen 7 5800H with Radeon Graphics, 33.7 GB, 15.7 GB free",
+	}, "\n")
+	devs := parseSpeechDevicesOutput(sample)
+	if len(devs) != 3 {
+		t.Fatalf("expected 3 devices, got %d: %+v", len(devs), devs)
+	}
+	if devs[0].Name != "Vulkan0" || devs[0].Kind != "gpu" {
+		t.Fatalf("unexpected dev[0]: %+v", devs[0])
+	}
+	if devs[1].Name != "Vulkan1" || devs[1].Kind != "igpu" || !strings.Contains(devs[1].Description, "AMD Radeon") {
+		t.Fatalf("unexpected dev[1]: %+v", devs[1])
+	}
+	if devs[2].Name != "CPU" || devs[2].Kind != "cpu" {
+		t.Fatalf("unexpected dev[2]: %+v", devs[2])
+	}
+}
+
+func TestSpeechCppConfigValidationAndDefaults(t *testing.T) {
+	a := testApp(t)
+	c := a.cfg
+	// Simulate upgrading a v0.2.0 config.json that lacks new fields.
+	c.EngineBackend = ""
+	c.SpeechCppModel = ""
+	c.SpeechCppDevice = ""
+	c.DurationScale = 0
+	normalizeConfigDefaults(&c)
+	if c.EngineBackend != "pytorch" || c.SpeechCppModel != "irodori-tts-mf:q4_k" || c.SpeechCppDevice != "auto" || c.DurationScale != 0.85 {
+		t.Fatalf("normalizeConfigDefaults failed: %+v", c)
+	}
+	if err := validateConfig(c); err != nil {
+		t.Fatalf("normalized config rejected: %v", err)
+	}
+
+	c.EngineBackend = "speech_cpp"
+	c.SpeechCppDevice = "Vulkan1"
+	c.SpeechCppModel = "irodori-tts-mf:q8_0"
+	c.SpeechCppThreads = 8
+	if err := validateConfig(c); err != nil {
+		t.Fatalf("valid speech_cpp config rejected: %v", err)
+	}
+
+	bad := c
+	bad.EngineBackend = "invalid_engine"
+	if validateConfig(bad) == nil {
+		t.Fatal("accepted invalid engine_backend")
+	}
+	bad = c
+	bad.SpeechCppModel = "unknown-model"
+	if validateConfig(bad) == nil {
+		t.Fatal("accepted invalid speech_cpp_model")
+	}
+	bad = c
+	bad.SpeechCppDevice = "Vulkan1; rm -rf /"
+	if validateConfig(bad) == nil {
+		t.Fatal("accepted unsafe speech_cpp_device")
+	}
+	bad = c
+	bad.SpeechCppThreads = 999
+	if validateConfig(bad) == nil {
+		t.Fatal("accepted out-of-range speech_cpp_threads")
+	}
+}
+
+func TestSpeechCppMockOpenAISpeech(t *testing.T) {
+	// Build a minimal valid 16-bit mono 48kHz WAV (0.5s = 48000 bytes PCM).
+	pcmLen := 48000
+	wavBuf := make([]byte, 44+pcmLen)
+	copy(wavBuf[0:4], "RIFF")
+	// chunk size = 36 + pcmLen
+	wavBuf[4] = byte((36 + pcmLen) & 0xff)
+	wavBuf[5] = byte(((36 + pcmLen) >> 8) & 0xff)
+	wavBuf[6] = byte(((36 + pcmLen) >> 16) & 0xff)
+	wavBuf[7] = byte(((36 + pcmLen) >> 24) & 0xff)
+	copy(wavBuf[8:12], "WAVE")
+	copy(wavBuf[12:16], "fmt ")
+	wavBuf[16] = 16 // fmt chunk size
+	wavBuf[20] = 1  // PCM
+	wavBuf[22] = 1  // mono
+	// sample rate 48000 = 0x0000BB80
+	wavBuf[24] = 0x80
+	wavBuf[25] = 0xbb
+	// byte rate 96000 = 0x00017700
+	wavBuf[28] = 0x00
+	wavBuf[29] = 0x77
+	wavBuf[30] = 0x01
+	wavBuf[32] = 2  // block align
+	wavBuf[34] = 16 // bits per sample
+	copy(wavBuf[36:40], "data")
+	wavBuf[40] = byte(pcmLen & 0xff)
+	wavBuf[41] = byte((pcmLen >> 8) & 0xff)
+	wavBuf[42] = byte((pcmLen >> 16) & 0xff)
+	wavBuf[43] = byte((pcmLen >> 24) & 0xff)
+
+	if dur := wavDurationSeconds(wavBuf); dur < 0.49 || dur > 0.51 {
+		t.Fatalf("wavDurationSeconds mismatch: got %v want ~0.5", dur)
+	}
+
+	var gotModel, gotVoice string
+	var gotScale float64
+	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok"}`))
+		case "/v1/audio/speech":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			gotModel, _ = body["model"].(string)
+			gotVoice, _ = body["voice"].(string)
+			gotScale, _ = body["duration_scale"].(float64)
+			w.Header().Set("Content-Type", "audio/wav")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(wavBuf)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockUpstream.Close()
+
+	a := testApp(t)
+	a.cfg.EngineBackend = "speech_cpp"
+	a.cfg.SpeechCppDevice = "Vulkan1"
+	a.cfg.SpeechCppModel = "irodori-tts-mf:q4_k"
+	a.cfg.FFmpegExe = filepath.Join(a.data, "missing-ffmpeg.exe")
+	a.cfg.VoiceMode = "custom"
+	a.cfg.ActiveVoiceSlot = "V-01"
+	a.cfg.DurationScale = 0.85
+	a.speechSrv = &SpeechServer{
+		baseURL:      mockUpstream.URL,
+		done:         make(chan struct{}),
+		loadedVoices: map[string]bool{"none": true, "V-01": true},
+		modelID:      "Irodori-TTS-v4.1-Small-MF",
+		device:       "Vulkan1",
+		loadSeconds:  1.2,
+	}
+	if _, err := a.registerVoiceBytes("V-01", "sample.wav", wavBuf, "テスト声"); err != nil {
+		t.Fatal(err)
+	}
+	// Reset dirty flag since mock server already advertises V-01.
+	a.speechSrv.dirtyVoices = false
+
+	h := a.openaiHandler()
+
+	// /health exposes speech_cpp backend and Vulkan1 device.
+	req := httptest.NewRequest("GET", "http://127.0.0.1:8088/health", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"backend":"speech_cpp"`) || !strings.Contains(rec.Body.String(), `"Vulkan1"`) {
+		t.Fatalf("unexpected health response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// /v1/audio/speech WAV succeeds via mock speech.cpp server.
+	req = httptest.NewRequest("POST", "http://127.0.0.1:8088/v1/audio/speech", strings.NewReader(`{"model":"tts-1","voice":"alloy","input":"こんにちは","response_format":"wav"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 200 || rec.Header().Get("Content-Type") != "audio/wav" || rec.Body.Len() != len(wavBuf) {
+		t.Fatalf("speech_cpp wav failed: %d %s len=%d", rec.Code, rec.Body.String(), rec.Body.Len())
+	}
+	if gotModel != "Irodori-TTS-v4.1-Small-MF" || gotVoice != "V-01" || gotScale != 0.85 {
+		t.Fatalf("unexpected upstream request: model=%q voice=%q scale=%v", gotModel, gotVoice, gotScale)
+	}
+
+	// Requesting opus without ffmpeg returns a clear error instead of crashing.
+	req = httptest.NewRequest("POST", "http://127.0.0.1:8088/v1/audio/speech", strings.NewReader(`{"model":"tts-1","voice":"V-01","input":"こんにちは","response_format":"opus"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != 500 || !strings.Contains(rec.Body.String(), "ffmpeg.exe") {
+		t.Fatalf("expected helpful ffmpeg error for opus, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 

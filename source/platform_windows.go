@@ -100,6 +100,8 @@ func chooseFile(kind string) (string, error) {
 	defer runtime.UnlockOSThread()
 	patterns := map[string]string{
 		"python":     "Python executable\x00python*.exe\x00All files\x00*.*\x00\x00",
+		"speech_cpp": "speech.cpp executable\x00speech*.exe\x00All files\x00*.*\x00\x00",
+		"ffmpeg":     "FFmpeg executable\x00ffmpeg*.exe\x00All files\x00*.*\x00\x00",
 		"checkpoint": "Safetensors\x00*.safetensors\x00\x00",
 		"reference":  "Audio\x00*.wav;*.flac;*.mp3;*.ogg;*.m4a;*.opus\x00All files\x00*.*\x00\x00",
 	}

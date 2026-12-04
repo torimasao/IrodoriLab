@@ -1,93 +1,91 @@
-# Irodori Lab セットアップ説明書（Windows 向け）
+# Irodori Lab v0.3.0 セットアップ説明書（Windows 向け）
 
-Irodori Lab は、**Python・PyTorch・Irodori-TTS 本体・モデル重みを同梱していません**。  
-この手順書に沿ってご自身の PC へ Irodori-TTS 環境を導入し、Irodori Lab の設定画面にパスを指定して利用します。
+Irodori Lab は、**Python・PyTorch・Irodori-TTS 本体・`speech.cpp`・`ffmpeg`・モデル重みを同梱していません**。  
+ご利用の PC に合わせて、以下の **2 つの導入方式のどちらか** を選んでセットアップしてください。
 
----
-
-## 0. 動作環境・推奨スペック
-
-- **OS**: Windows 10 / 11 (64-bit)
-- **GPU**: NVIDIA GPU（CUDA 12.8 対応）推奨
-  - **VRAM 目安（Small-MF 非量子化・CUDA Graph ON 実測）**:
-    - モデル常駐時：約 2.0 GB
-    - 推論ピーク時：約 2.9 GB
-    - **推奨 VRAM**: 単体利用なら **8 GB 以上**、他の 3D アプリやエンコーダー等と同時稼働する場合は **12 GB 以上** を推奨します。
-  - CPU のみでも動作しますが、生成に数十秒以上かかります。
-- **ディスク空き容量**: 10〜15 GB 以上（PyTorch + Irodori-TTS + モデル重み）
+| 導入方式 | おすすめの環境 | メリット |
+| --- | --- | --- |
+| **方式 A：`speech.cpp`（Vulkan / 内蔵 GPU）** | AMD 内蔵 Radeon 搭載 PC・ミニ PC（SER5 等）・NVIDIA GPU を他アプリで使いたいデュアル GPU ノート | **Python / CUDA 不要・導入が簡単**、モデル 0.86 GB〜、メイン GPU の VRAM を消費しない |
+| **方式 B：PyTorch（NVIDIA CUDA）** | VRAM 8GB〜12GB 以上の NVIDIA GPU 単体運用 | CUDA Graph により 2 回目以降 **0.6 秒台** の超高速生成が可能 |
 
 ---
 
-## STEP 1: 必要なツール（Git / uv）をインストール
+## 方式 A：`speech.cpp`（Vulkan / 内蔵 Radeon・Python 不要）で導入する
 
-PowerShell を開き、Git と Python パッケージ管理ツール `uv` を導入します（すでに導入済みの場合はスキップしてください）。
+### A-1. `speech.cpp`（Windows Vulkan 版）をダウンロード
+1. [nyosegawa/speech.cpp Releases](https://github.com/nyosegawa/speech.cpp/releases) を開きます。
+2. 最新リリースの **`speech-*-windows-x64-vulkan.zip`** をダウンロードします。
+3. わかりやすいフォルダー（例：`C:\Tools\speech.cpp`）へ展開し、`speech.exe` と `speech.dll` が同じフォルダーにあることを確認します。
+
+### A-2. `ffmpeg.exe` を準備する（CODE27 連携・MP3 参照音声を使う場合に推奨）
+CODE27 は OpenAI 互換 TTS へ **`opus` 形式** を要求します。`speech.cpp` 本体は `wav` / `pcm` のみ対応のため、Irodori Lab が裏側で `ffmpeg.exe` を使って自動変換します（また、スロットに MP3 / M4A 音声を登録した際の自動 WAV 変換にも使います）。
+
+- `winget` で導入する場合（PowerShell）：
+  ```powershell
+  winget install --id Gyan.FFmpeg -e
+  ```
+- または [gyan.dev FFmpeg Builds](https://www.gyan.dev/ffmpeg/builds/) から `ffmpeg-release-essentials.zip` をダウンロードし、`bin\ffmpeg.exe` を配置します。
+- すでに PATH に通っている場合は、Irodori Lab 側の `ffmpeg.exe` 欄は空欄のままでも自動検出されます。
+
+### A-3. Irodori Lab で設定して診断する
+1. `IrodoriLab.exe` を起動し、上部の **「3. 実行環境・モデル設定」** タブを開きます。
+2. **「使用する推論エンジン」** で **`speech.cpp（Vulkan 内蔵 GPU / CPU・Python 不要・軽量）`** を選択します。
+3. **`speech.exe` 実行ファイル** の「ファイルを選択」から A-1 の `speech.exe` を指定します。
+4. 必要に応じて **`ffmpeg.exe` 実行ファイル** も指定します（PATH に通っていれば空欄可）。
+5. **「デバイス一覧を取得」** ボタンを押し、使用する GPU を選択します：
+   - ミニ PC / 内蔵 GPU のみの環境：`Vulkan0`（または `auto`）
+   - **RTX ＋ 内蔵 Radeon のデュアル GPU ノート PC**：一覧から **`AMD Radeon(TM) Graphics` 側のデバイス（例：`Vulkan1`）** を選ぶと、RTX の VRAM を消費せず安定動作します。
+6. **「音声モデル / 量子化（GGUF）」** を選択します：
+   - 内蔵 GPU・会話レスポンス重視：**`irodori-tts-mf:q4_k`**（0.86 GB・推奨）
+   - 音質重視：**`irodori-tts-mf:q8_0`**（1.21 GB）または **`irodori-tts-mf`**（F16・1.92 GB）
+7. **「設定を保存」** → **「環境を診断」** を押し、`Vulkan: 利用可能`・`対応音声形式: wav, pcm, opus, mp3, flac` 等が出れば準備完了です。
+   - 初回のモデル取得は「選択モデルを事前ダウンロード」ボタンから事前に済ませておけます（未実行でも初回生成時に自動取得されます）。
+
+---
+
+## 方式 B：PyTorch（NVIDIA CUDA 12.8）で導入する
+
+### B-0. 推奨スペック
+- **GPU**: NVIDIA GPU（CUDA 12.8 対応）
+  - 単体利用なら **VRAM 8 GB 以上**、他の 3D アプリ等と同時稼働する場合は **12 GB 以上** 推奨。
+- **ディスク空き容量**: 10〜15 GB 以上
+
+### B-1. Git / uv をインストール
+PowerShell で以下を実行し、完了後に PowerShell を開き直します（導入済みならスキップ）。
 
 ```powershell
-# Git のインストール
 winget install --id Git.Git -e
-
-# uv のインストール（Python 3.11 の自動取得にも使えます）
 powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-インストール後、**PowerShell を一度閉じて開き直してください**（PATH を反映させるため）。
-
----
-
-## STEP 2: Irodori-TTS をダウンロードして仮想環境を作成
-
-日本語や空白を含まないフォルダ（例：`C:\irodori`）に構築することをおすすめします。
-
+### B-2. Irodori-TTS と仮想環境を作成
 ```powershell
 mkdir C:\irodori
 cd C:\irodori
 
-# 1. Irodori-TTS 公式リポジトリを取得
 git clone https://github.com/Aratako/Irodori-TTS.git
 cd C:\irodori\Irodori-TTS
 
-# 2. Python 3.11 の仮想環境を作成
 uv venv --python 3.11 .venv
-
-# 3. PyTorch + torchaudio を導入（NVIDIA GPU の場合: CUDA 12.8）
 uv pip install --python .\.venv\Scripts\python.exe torch==2.10.0 torchaudio==2.10.0 --index-url https://download.pytorch.org/whl/cu128
-
-# 4. Irodori-TTS 本体と音声エンコード用ライブラリを導入
 uv pip install --python .\.venv\Scripts\python.exe -e . soundfile
 ```
 
-> **CPU のみで使う場合** は、手順 3 の `--index-url` を `https://download.pytorch.org/whl/cpu` に変えて実行してください。  
-> **INT8 / INT4 量子化プリセットを試したい場合** は、追加で `uv pip install --python .\.venv\Scripts\python.exe "torchao>=0.16.0,<0.17.0"` を実行してください。
+> CPU のみの場合は `--index-url https://download.pytorch.org/whl/cpu` に変更してください。  
+> 実行時量子化プリセットを使う場合は追加で `uv pip install --python .\.venv\Scripts\python.exe "torchao>=0.16.0,<0.17.0"` を実行してください。
 
-導入が完了すると、以下のパスが出来上がります：
-- **Python 実行ファイル**: `C:\irodori\Irodori-TTS\.venv\Scripts\python.exe`
-- **Irodori-TTS ソースフォルダー**: `C:\irodori\Irodori-TTS`
-
----
-
-## STEP 3: Irodori Lab を起動してパスを設定・診断する
-
-1. 配布 ZIP を書き込み可能なフォルダー（例：`C:\Tools\IrodoriLab`）へ展開し、`IrodoriLab.exe` を起動します。
-   - Windows SmartScreen の警告が出た場合は「詳細情報」→「実行」を押すか、同梱の `Build-Windows.cmd` でご自身の環境からソースビルドしてご利用ください。
-2. 既定のブラウザーで Irodori Lab が開いたら、上部の **「3. 実行環境・モデル設定」** タブを開きます。
-3. 各欄に STEP 2 で作成したパスを入力（「ファイルを選択」／「フォルダーを選択」ボタンで選択可能）します：
-
-| 項目 | 入力例 |
-| --- | --- |
-| **Python 実行ファイル (`python.exe`)** | `C:\irodori\Irodori-TTS\.venv\Scripts\python.exe` |
-| **Irodori-TTS ソースフォルダー** | 通常は**空欄のままで OK**（`pip install -e .` 済みなら不要）。直接指定する場合は `C:\irodori\Irodori-TTS` フォルダーを選択 |
-| **Hugging Face キャッシュ (`HF_HOME`)** | 既定の `data\hf-cache` のままで OK |
-| **ローカルモデル `.safetensors`** | 通常は空欄のままで OK |
-
-4. モデル設定で以下を確認します：
-   - **音声モデル**: `Small-MF — 量子化なし（4ステップ・推奨）`
-   - **CUDA Graph を使う**: ON（推奨・2回目以降が大幅高速化されます）
-   - **不足モデルの Hugging Face ダウンロードを許可する**: 初回は ON にしてください（初回生成時に `Aratako/Irodori-TTS-v4.1-Small-MF` とコーデックが自動取得されます）。
-5. **「設定を保存」** → **「環境を診断」** を押し、`CUDA: 利用可能`・`互換API: 検出`・`対応音声形式: wav, flac, mp3, opus` 等と表示されれば準備完了です。
+### B-3. Irodori Lab で設定して診断する
+1. `IrodoriLab.exe` を起動し、**「3. 実行環境・モデル設定」** タブで **「使用する推論エンジン」** を **`PyTorch（CUDA / CPU・従来方式）`** にします。
+2. 各欄を設定します：
+   - **Python 実行ファイル (`python.exe`)**: `C:\irodori\Irodori-TTS\.venv\Scripts\python.exe`
+   - **Irodori-TTS ソースフォルダー**: 通常は**空欄で OK**（直接指定する場合は `C:\irodori\Irodori-TTS` フォルダー）
+   - **Hugging Face キャッシュ (`HF_HOME`)**: 既定の `data\hf-cache` のままで OK
+   - **不足モデルの Hugging Face ダウンロードを許可する**: 初回は ON
+3. **「設定を保存」** → **「環境を診断」** で `CUDA: 利用可能`・`互換API: 検出` を確認します。
 
 ---
 
-## STEP 4: ボイス（10 スロット）に参照音声を登録して試聴する
+## 共通ステップ 1：ボイス（10 スロット）に参照音声を登録して試聴する
 
 1. 上部の **「1. ボイス（10スロット）」** タブを開きます。
 2. 右側の **`V-01`〜`V-10`** の中から登録したいスロットをクリックします。
@@ -98,23 +96,23 @@ uv pip install --python .\.venv\Scripts\python.exe -e . soundfile
 
 ---
 
-## STEP 5: OpenAI 互換 API / Codie（CODE27 1.6.0）と連携する
+## 共通ステップ 2：OpenAI 互換 API / Codie（CODE27 1.6.0）と連携する
 
-### 5-1. Irodori Lab 側の API 設定
+### 1. Irodori Lab 側の API 設定
 1. 上部の **「2. OpenAI API / Codie 連携」** タブを開きます。
 2. **「OpenAI 互換 API サーバーを有効にする」** を ON にします。
 3. 同じ PC 上のアプリから使う場合は `127.0.0.1`、**LAN 内の Codie 端末から接続する場合は `0.0.0.0`** を選択します。
 4. LAN 公開する場合は **「API キー」** を「自動生成」などで設定することを推奨します。
 5. **「API 設定を保存・適用」** を押し、**「/v1/audio/speech 疎通テスト」** で成功することを確認します。
 
-### 5-2. Windows ファイアウォール許可（LAN 内の Codie 端末から接続する場合）
+### 2. Windows ファイアウォール許可（LAN 内の Codie 端末から接続する場合）
 管理者権限の PowerShell でポート（既定 `8088`）のプライベートネットワーク受信を許可します：
 
 ```powershell
-New-NetFirewallRule -DisplayName "Irodori Lab OpenAI TTS API (8088)" -Direction Inbound -Protocol TCP -LocalPort 8088 -Profile Private -Action Allow
+New-NetFirewallRule -DisplayName "Irodori Lab OpenAI TTS API (8088)" -Direction Inbound -Protocol TCP -LocalPort 8088 -RemoteAddress LocalSubnet -Profile Private -Action Allow
 ```
 
-### 5-3. Codie（CODE27）側の設定
+### 3. Codie（CODE27）側の設定
 Irodori Lab の「Codie（CODE27）接続設定ガイド」に表示される値をそのまま入力します：
 
 1. **アカウント追加（`custom_openai_compatible`）**
@@ -132,12 +130,15 @@ Irodori Lab の「Codie（CODE27）接続設定ガイド」に表示される値
 
 ## よくあるトラブルと対処法
 
-- **初回生成に時間がかかる**: 初回のみモデル読み込み（十数秒〜数十秒）と CUDA Graph 記録（数秒）が行われます。2回目以降はモデル常駐＋CUDA Graph 再利用で高速に応答します。
-- **`torchao` が見つからないエラー**: `Small-MF（非量子化）` プリセットは `torchao` 不要です。量子化プリセットを使う場合のみ STEP 2 の `torchao` 追加インストールを行ってください。
+- **`speech.cpp` モードで CODE27 から `opus` エラーが出る**:
+  - `speech.cpp` は `wav`/`pcm` のみ対応のため、Irodori Lab が `ffmpeg.exe` を使って `opus` へ変換します。設定タブの **`ffmpeg.exe` 実行ファイル** を指定して「環境を診断」で `対応音声形式: ..., opus` になっているか確認してください。
+- **デュアル GPU ノート PC で `speech.cpp` が起動しない・遅い**:
+  - `auto` や `Vulkan0`（NVIDIA 側）ではなく、設定タブで「デバイス一覧を取得」を押して **内蔵 Radeon 側（例：`Vulkan1`）** を選んで保存してください。
+- **初回生成に時間がかかる**:
+  - 初回のみモデル読み込み（および Vulkan シェーダー生成 / CUDA Graph 記録）が行われます。2 回目以降はモデル常駐により大幅に高速化します。
 - **音声の最後の方が崩れる・余計な音（ノイズや幻覚音）が入る**:
-  - 参照音声に長い無音・息継ぎ・残響が含まれていると、Irodori-TTS の長さ予測（Duration Predictor）が必要以上に長い枠を割り当ててしまい、余った末尾にノイズが入ることがあります。
   - **「1. ボイス（10スロット）」タブの「発話の長さ補正（語尾崩れ対策）」** スライダーを `0.80〜0.85` 付近（既定 `0.85`）に下げて「試聴」→「適用」すると大きく改善します。早口すぎる場合は `0.90〜1.00` へ微調整してください。
-  - また、参照音声は **5〜15 秒程度の無音・BGM・残響が少ない自然な話し声** にするとさらに安定します。
-- **ブラウザーを閉じた後に設定画面をもう一度開きたい**: Irodori Lab は Windows の **タスクトレイに常駐** しています。タスクバー右下の `I` アイコンを**左クリック**すると管理画面を再度開けます。**右クリック**メニューから「管理画面を開く」「エンジン終了 / VRAM 解放」「終了」も操作できます。
-- **VRAM 不足で遅くなる / 失敗する**: 他の GPU 使用アプリを閉じるか、「3. 実行環境・モデル設定」の詳細設定で「音声コーデック」を `CPU` に変更してください。
-- **Codie 端末から接続テストが通らない**: 待ち受け範囲が `0.0.0.0` になっているか、PC と Codie 端末が同じ LAN（Wi-Fi）にいるか、STEP 5-2 のファイアウォール許可が入っているか確認してください。
+- **ブラウザーを閉じた後に設定画面をもう一度開きたい**:
+  - Irodori Lab は Windows の **タスクトレイに常駐** しています。タスクバー右下の `I` アイコンを**左クリック**すると管理画面を再度開けます。**右クリック**メニューから「管理画面を開く」「エンジン終了 / VRAM 解放」「終了」も操作できます。
+- **Codie 端末から接続テストが通らない**:
+  - 待ち受け範囲が `0.0.0.0` になっているか、PC と Codie 端末が同じ LAN（Wi-Fi）にいるか、Windows ファイアウォール許可が入っているか確認してください。

@@ -7,11 +7,13 @@ if (token) {
 }
 
 const configStrings = [
-  'python', 'source_dir', 'cache_dir', 'checkpoint', 'preset', 'device', 'codec_device',
+  'engine_backend', 'python', 'source_dir', 'cache_dir', 'checkpoint', 'preset', 'device', 'codec_device',
+  'speech_cpp_exe', 'speech_cpp_model', 'speech_cpp_device', 'ffmpeg_exe',
   'api_bind', 'api_key', 'api_model_name', 'api_default_format', 'default_caption'
 ];
 const configNumbers = [
   'max_graphs', 'graph_budget_mib', 'free_guard_mib', 'bucket_frames', 'idle_unload_seconds',
+  'speech_cpp_threads',
   'api_port', 'api_chunk_min_chars', 'api_timeout_seconds', 'duration_scale'
 ];
 const configBooleans = [
@@ -148,7 +150,52 @@ function gather() {
   return c;
 }
 
+function syncEngineVisibility() {
+  const backend = $('engine_backend') ? $('engine_backend').value : 'pytorch';
+  const isSpeech = backend === 'speech_cpp';
+  if ($('speechCppSettingsBlock')) $('speechCppSettingsBlock').classList.toggle('hidden', !isSpeech);
+  if ($('pytorchSettingsBlock')) $('pytorchSettingsBlock').classList.toggle('hidden', isSpeech);
+  if ($('engineBackendNote')) {
+    $('engineBackendNote').textContent = isSpeech
+      ? 'speech.cpp（GGML / Vulkan）を使用します。Python 不要で、AMD 内蔵 Radeon やミニ PC でも軽快に動作します。'
+      : 'PyTorch（Python）を使用します。NVIDIA CUDA 環境や CUDA Graph・torchao 量子化向けです。';
+  }
+}
+
+function populateSpeechDeviceOptions(devices, selectedValue) {
+  const sel = $('speech_cpp_device');
+  if (!sel) return;
+  const current = selectedValue || sel.value || 'auto';
+  const entries = [{ value: 'auto', label: 'auto（最初の GPU / 自動）' }];
+  const seen = new Set(['auto']);
+  for (const d of (devices || [])) {
+    if (!d.name || seen.has(d.name)) continue;
+    seen.add(d.name);
+    const kindLabel = d.kind === 'igpu' ? '内蔵GPU' : (d.kind === 'gpu' ? 'GPU' : d.kind);
+    entries.push({ value: d.name, label: `${d.name}（${kindLabel}）— ${d.description}` });
+  }
+  if (!seen.has(current)) {
+    entries.push({ value: current, label: current });
+  }
+  sel.replaceChildren();
+  for (const e of entries) {
+    const opt = document.createElement('option');
+    opt.value = e.value;
+    opt.textContent = e.label;
+    if (e.value === current) opt.selected = true;
+    sel.appendChild(opt);
+  }
+}
+
 function note() {
+  syncEngineVisibility();
+  const backend = $('engine_backend') ? $('engine_backend').value : 'pytorch';
+  if (backend === 'speech_cpp') {
+    const sm = $('speech_cpp_model') ? $('speech_cpp_model').value : 'irodori-tts-mf:q4_k';
+    const sd = $('speech_cpp_device') ? $('speech_cpp_device').value : 'auto';
+    $('voiceEngineSummary').textContent = `speech.cpp · ${sm}（${sd}）`;
+    return;
+  }
   const p = $('preset').value;
   $('presetNote').textContent =
     p === 'mf' ? '現在推奨の高速 MeanFlow モデルです（4ステップ）。CUDA Graph と組み合わせて低遅延生成が可能です。' :
@@ -532,10 +579,46 @@ document.querySelectorAll('[data-browse]').forEach(b => b.onclick = protect(asyn
   const kind = b.dataset.browse;
   const v = await api('browse', { kind });
   if (v.path) {
-    const targetId = kind === 'source' ? 'source_dir' : (kind === 'cache' ? 'cache_dir' : kind);
+    const mapId = {
+      source: 'source_dir',
+      cache: 'cache_dir',
+      speech_cpp: 'speech_cpp_exe',
+      ffmpeg: 'ffmpeg_exe'
+    };
+    const targetId = mapId[kind] || kind;
     if ($(targetId)) $(targetId).value = v.path;
   }
 }));
+
+$('engine_backend').onchange = () => {
+  note();
+  $('saved').textContent = 'エンジンを変更しました。「設定を保存」で反映されます。';
+};
+$('speech_cpp_model').onchange = () => {
+  note();
+  $('saved').textContent = 'モデルを変更しました。「設定を保存」で反映されます。';
+};
+$('speech_cpp_device').onchange = () => {
+  note();
+  $('saved').textContent = 'デバイスを変更しました。「設定を保存」で反映されます。';
+};
+$('detectSpeechDevicesBtn').onclick = protect(async () => {
+  const exe = $('speech_cpp_exe').value.trim().replace(/^"|"$/g, '');
+  $('speechDevicesNote').textContent = 'デバイス一覧を取得しています…';
+  const res = await api('speech/devices', { speech_cpp_exe: exe });
+  const devs = res.devices || [];
+  populateSpeechDeviceOptions(devs, $('speech_cpp_device').value);
+  $('speechDevicesNote').textContent = devs.length
+    ? `${devs.length} 件のデバイスを検出しました。使いたい GPU（例: 内蔵 Radeon は Vulkan1 等）を選んで「設定を保存」してください。`
+    : 'デバイスを検出できませんでした。Vulkan ドライバーと speech.exe を確認してください。';
+  note();
+});
+$('pullSpeechModelBtn').onclick = protect(async () => {
+  await save('saved');
+  $('speechPullNote').textContent = 'モデルをダウンロードしています…（回線速度により数分かかります）';
+  await api('speech/pull', {});
+  await pollOnce();
+});
 
 $('preset').onchange = () => {
   note();
@@ -553,6 +636,8 @@ function updateBusy(s) {
   $('saveApiBtn').disabled = s.busy;
   $('auditionBtn').disabled = s.busy;
   $('testApiBtn').disabled = s.busy;
+  if ($('detectSpeechDevicesBtn')) $('detectSpeechDevicesBtn').disabled = s.busy;
+  if ($('pullSpeechModelBtn')) $('pullSpeechModelBtn').disabled = s.busy;
   $('cancel').disabled = !s.busy;
   $('stop').disabled = !s.worker_alive;
   $('engineBadge').textContent = s.worker_alive ? 'エンジン起動中' : 'エンジン未起動';
@@ -577,6 +662,25 @@ function renderDiagnostic(d) {
   if (!d) return;
   const box = $('diagnosticBox');
   box.classList.remove('hidden');
+  if (d.backend === 'speech_cpp') {
+    const fmts = d.audio_formats || {};
+    const okList = Object.entries(fmts).filter(([, v]) => v).map(([k]) => k).join(', ');
+    const lines = [
+      `エンジン: speech.cpp（${d.speech_version || 'バージョン未取得'}）`,
+      `Vulkan: ${d.vulkan_available ? '利用可能' : '未検出（CPU 動作）'}　設定モデル: ${d.model || '—'}　選択デバイス: ${d.device || 'auto'}`,
+      `対応音声形式: ${okList || 'wav, pcm'}${d.ffmpeg_exe ? '（ffmpeg 検出済）' : '（ffmpeg 未設定：opus/mp3 変換には ffmpeg.exe が必要）'}`
+    ];
+    if (Array.isArray(d.devices) && d.devices.length) {
+      lines.push('検出デバイス:');
+      for (const dev of d.devices) {
+        lines.push(`  - ${dev.name} [${dev.kind}]: ${dev.description}`);
+      }
+      populateSpeechDeviceOptions(d.devices, $('speech_cpp_device').value);
+    }
+    if (d.error) lines.push(d.error);
+    box.textContent = lines.join('\n');
+    return;
+  }
   const p = d.packages || {};
   const fmts = d.audio_formats || {};
   const lines = [
@@ -596,6 +700,13 @@ function renderDiagnostic(d) {
 function renderMetrics(r) {
   if (!r) return;
   $('metricTime').textContent = n(r.synthesis_seconds) + ' s';
+  if (r.backend === 'speech_cpp') {
+    $('metricGraph').textContent = r.device || 'Vulkan';
+    $('metricMemory').textContent = 'GGUF';
+    $('metricFree').textContent = '共有/自動';
+    $('metricDetail').textContent = `speech.cpp（${r.device || 'auto'}） / 音声 ${n(r.audio_seconds)}秒 / RTF ${n(r.rtf, 3)} / 起動読込 ${n(r.load_seconds)}秒。`;
+    return;
+  }
   $('metricGraph').textContent = String(r.graph_replays_this_run ?? '—') + ' 回';
   const m = r.memory_after || {};
   $('metricMemory').textContent = n(m.peak_allocated_mib, 0) + ' MiB';
@@ -722,6 +833,16 @@ async function init() {
     for (const k of [...configStrings, ...configNumbers]) {
       const el = $(k);
       if (el) el.value = v.config[k] ?? '';
+    }
+    if (v.config.speech_cpp_device && $('speech_cpp_device')) {
+      const sel = $('speech_cpp_device');
+      if (![...sel.options].some(o => o.value === v.config.speech_cpp_device)) {
+        const opt = document.createElement('option');
+        opt.value = v.config.speech_cpp_device;
+        opt.textContent = v.config.speech_cpp_device;
+        sel.appendChild(opt);
+      }
+      sel.value = v.config.speech_cpp_device;
     }
     for (const k of configBooleans) {
       const el = $(k);

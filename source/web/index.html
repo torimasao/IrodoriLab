@@ -13,7 +13,7 @@
     <div class="brand">
       <span class="mark">I</span>
       <div>
-        <h1>Irodori Lab <span class="tag">v0.2.0</span> <span id="apiHeaderBadge" class="pill api-badge">OpenAI API 確認中</span></h1>
+        <h1>Irodori Lab <span class="tag">v0.3.0</span> <span id="apiHeaderBadge" class="pill api-badge">OpenAI API 確認中</span></h1>
         <p>10スロット音声管理 &amp; OpenAI互換 TTS サーバー（Codie / CODE27 連携対応）</p>
       </div>
     </div>
@@ -279,9 +279,109 @@
       <!-- ==================== TAB 3: SETUP / ENGINE SETTINGS ==================== -->
       <div id="tab-settings" class="tab-panel hidden">
         <div class="notice">
-          <strong>初回セットアップについて：</strong> このアプリには Python・PyTorch・Irodori-TTS 本体は同梱していません。同梱の <code>SETUP.md</code> の手順で導入した後、下の <code>python.exe</code> 等のパスを指定して「環境を診断」を実行してください。
+          <strong>初回セットアップについて：</strong> このアプリには Python / Irodori-TTS / <code>speech.cpp</code> 本体は同梱していません。同梱の <code>SETUP.md</code> の手順で導入した後、下の推論エンジンを選んでパスを指定し「環境を診断」を実行してください。
         </div>
 
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">00</span>
+            <h2>推論エンジンの選択</h2>
+          </div>
+          <div class="panel-body">
+            <div class="field">
+              <label for="engine_backend">使用する推論エンジン</label>
+              <select id="engine_backend">
+                <option value="pytorch">PyTorch（CUDA / CPU・従来方式）</option>
+                <option value="speech_cpp">speech.cpp（Vulkan 内蔵 GPU / CPU・Python 不要・軽量）</option>
+              </select>
+              <p id="engineBackendNote" class="help">NVIDIA GPU（VRAM 8GB 以上）なら PyTorch、AMD 内蔵 Radeon やミニ PC・GPU 競合を避けたい場合は speech.cpp（Vulkan）がおすすめです。</p>
+            </div>
+            <div class="row buttons">
+              <button id="save">設定を保存</button>
+              <button id="diagnose">環境を診断</button>
+              <span id="saved" class="help inline-help"></span>
+            </div>
+            <div id="diagnosticBox" class="diagnostic hidden"></div>
+          </div>
+        </section>
+
+        <!-- speech.cpp Settings Block -->
+        <div id="speechCppSettingsBlock" class="hidden">
+          <section class="panel">
+            <div class="section-heading">
+              <span class="section-no">01</span>
+              <h2>speech.cpp 実行環境（Vulkan / 内蔵 GPU 対応）</h2>
+            </div>
+            <div class="panel-body">
+              <div class="field">
+                <label for="speech_cpp_exe"><code>speech.exe</code> 実行ファイル <small>必須（公式 Vulkan リリースから展開）</small></label>
+                <div class="pathrow">
+                  <input id="speech_cpp_exe" spellcheck="false" placeholder="例: C:\tools\speech.cpp\speech.exe">
+                  <button type="button" data-browse="speech_cpp">ファイルを選択</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="ffmpeg_exe"><code>ffmpeg.exe</code> 実行ファイル <small>任意・CODE27 の opus 変換や MP3 参照音声の自動変換に使用</small></label>
+                <div class="pathrow">
+                  <input id="ffmpeg_exe" spellcheck="false" placeholder="PATH にあれば空欄可（例: C:\tools\ffmpeg\bin\ffmpeg.exe）">
+                  <button type="button" data-browse="ffmpeg">ファイルを選択</button>
+                </div>
+                <p class="help">CODE27 が <code>opus</code> 形式を要求する場合や、スロットへ MP3 / M4A を登録する場合に <code>ffmpeg.exe</code> で自動変換します。</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="section-heading">
+              <span class="section-no">02</span>
+              <h2>speech.cpp モデル・デバイス設定</h2>
+            </div>
+            <div class="panel-body">
+              <div class="field">
+                <label for="speech_cpp_device">推論デバイス <small>デュアル GPU ノートでは内蔵 Radeon（例: Vulkan1）を指定可能</small></label>
+                <div class="pathrow">
+                  <select id="speech_cpp_device">
+                    <option value="auto">auto（最初の GPU / 自動）</option>
+                    <option value="Vulkan0">Vulkan0（GPU 0）</option>
+                    <option value="Vulkan1">Vulkan1（GPU 1 / 内蔵 Radeon 等）</option>
+                    <option value="Vulkan2">Vulkan2（GPU 2）</option>
+                    <option value="CPU">CPU</option>
+                  </select>
+                  <button type="button" id="detectSpeechDevicesBtn">デバイス一覧を取得</button>
+                </div>
+                <p id="speechDevicesNote" class="help">「デバイス一覧を取得」を押すと、この PC で利用可能な Vulkan / CPU デバイス名を自動で読み込みます。</p>
+              </div>
+
+              <div class="grid-two">
+                <div class="field">
+                  <label for="speech_cpp_model">音声モデル / 量子化（GGUF）</label>
+                  <select id="speech_cpp_model">
+                    <option value="irodori-tts-mf:q4_k">irodori-tts-mf:q4_k — Q4_K（0.86 GB・内蔵 GPU 推奨・最速）</option>
+                    <option value="irodori-tts-mf:q5_k">irodori-tts-mf:q5_k — Q5_K（0.95 GB）</option>
+                    <option value="irodori-tts-mf:q6_k">irodori-tts-mf:q6_k — Q6_K（1.04 GB）</option>
+                    <option value="irodori-tts-mf:q8_0">irodori-tts-mf:q8_0 — Q8_0（1.21 GB・高音質バランス）</option>
+                    <option value="irodori-tts-mf">irodori-tts-mf — F16（1.92 GB・非量子化）</option>
+                    <option value="irodori-tts:q4_k">irodori-tts:q4_k — 通常 RF Q4_K（0.86 GB）</option>
+                    <option value="irodori-tts:q8_0">irodori-tts:q8_0 — 通常 RF Q8_0（1.20 GB）</option>
+                    <option value="irodori-tts">irodori-tts — 通常 RF F16（1.91 GB）</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="speech_cpp_threads">CPU スレッド数 <small>0 = 自動</small></label>
+                  <input type="number" id="speech_cpp_threads" min="0" max="64">
+                </div>
+              </div>
+
+              <div class="row buttons">
+                <button type="button" id="pullSpeechModelBtn">選択モデルを事前ダウンロード</button>
+                <span id="speechPullNote" class="help inline-help">未取得の場合は初回生成時にも自動でダウンロードされます。</span>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- PyTorch Settings Block -->
+        <div id="pytorchSettingsBlock">
         <details id="runtimeDetails" class="panel" open>
           <summary><span class="section-no">01</span> 実行環境のパス設定 <span class="summary-note">導入済みの Python・Irodori-TTS を指定</span></summary>
           <div class="panel-body">
@@ -314,19 +414,13 @@
                 <button type="button" data-browse="checkpoint">ファイルを選択</button>
               </div>
             </div>
-            <div class="row buttons">
-              <button id="save">設定を保存</button>
-              <button id="diagnose">環境を診断</button>
-              <span id="saved" class="help inline-help"></span>
-            </div>
-            <div id="diagnosticBox" class="diagnostic hidden"></div>
           </div>
         </details>
 
         <section class="panel">
           <div class="section-heading">
             <span class="section-no">02</span>
-            <h2>音声モデル・推論オプション（UI / OpenAI API 共通）</h2>
+            <h2>音声モデル・推論オプション（PyTorch モード）</h2>
           </div>
           <div class="panel-body">
             <div class="field">
@@ -388,10 +482,11 @@
                 </div>
                 <div class="field"><label for="idle_unload_seconds">待機後にエンジン終了（秒）</label><input type="number" id="idle_unload_seconds" min="30" max="3600" step="30"></div>
               </div>
-              <p class="help">設定変更時は右上の「設定を保存」を押してください。API 設定・ボイス切替だけの場合はモデルを再読み込みしません。</p>
+              <p class="help">設定変更時は上の「設定を保存」を押してください。API 設定・ボイス切替だけの場合はモデルを再読み込みしません。</p>
             </details>
           </div>
         </section>
+        </div>
       </div>
     </div>
 
@@ -447,7 +542,7 @@
 
   <footer>
     <span id="dataDir"></span>
-    <span>Irodori Lab v0.2.0 · OpenAI互換 TTS &amp; 10スロット音声管理</span>
+    <span>Irodori Lab v0.3.0 · OpenAI互換 TTS &amp; 10スロット音声管理（PyTorch / speech.cpp 対応）</span>
   </footer>
 </main>
 </body>

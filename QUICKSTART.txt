@@ -1,11 +1,15 @@
-﻿Irodori Lab v0.2.0 クイックスタート
+﻿Irodori Lab v0.3.0 クイックスタート
 
-1. Python・PyTorch・Irodori-TTS 本体は同梱していません。
-   まず同梱の SETUP.md を見て Irodori-TTS 環境を導入してください。
+1. Python・Irodori-TTS・speech.cpp・ffmpeg 本体は同梱していません。
+   まず同梱の SETUP.md を見て、以下のどちらかの環境を準備してください。
+   - 方式 A（おすすめ・Python不要）: speech.cpp（Windows Vulkan版）+ ffmpeg.exe
+   - 方式 B（NVIDIA CUDA 向け）    : Python + PyTorch + Irodori-TTS
 
-2. IrodoriLab.exe を起動し、ブラウザーで「3. 実行環境・モデル設定」を開いて
-   python.exe のパスを設定し「環境を診断」を実行してください。
-   （ブラウザーを閉じてもタスクトレイの「I」アイコンからいつでも開き直せます）
+2. IrodoriLab.exe を起動し、「3. 実行環境・モデル設定」で推論エンジンを選び、
+   speech.exe（または python.exe）のパスを設定して「環境を診断」を実行します。
+   ※デュアルGPUノートで speech.cpp を使う場合は「デバイス一覧を取得」から
+     内蔵 Radeon（例: Vulkan1）を選ぶと安定します。
+   ※ブラウザーを閉じてもタスクトレイの「I」アイコンからいつでも開き直せます。
 
 3. 「1. ボイス（10スロット）」で V-01〜V-10 に参照音声を登録し、
    試聴後に「適用」を押します。

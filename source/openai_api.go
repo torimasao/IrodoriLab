@@ -224,14 +224,22 @@ func (a *App) openaiHandler() http.Handler {
 			alive := a.state.WorkerAlive
 			busy := a.state.Busy
 			a.mu.Unlock()
+			modelID := cfg.APIModelName
+			activeDevice := cfg.Device
+			activePreset := cfg.Preset
+			if cfg.EngineBackend == "speech_cpp" {
+				activeDevice = cfg.SpeechCppDevice
+				activePreset = cfg.SpeechCppModel
+			}
 			jsonReply(w, http.StatusOK, map[string]any{
 				"status":  "ok",
 				"version": version,
 				"model": map[string]any{
-					"id":     cfg.APIModelName,
-					"preset": cfg.Preset,
-					"device": cfg.Device,
-					"graphs": cfg.Graphs,
+					"id":      modelID,
+					"backend": cfg.EngineBackend,
+					"preset":  activePreset,
+					"device":  activeDevice,
+					"graphs":  cfg.Graphs && cfg.EngineBackend != "speech_cpp",
 				},
 				"runtime": map[string]any{
 					"worker_alive": alive,
@@ -411,6 +419,7 @@ func (a *App) handleOpenAISpeech(w http.ResponseWriter, r *http.Request, cfg Con
 		"text":             text,
 		"caption":          caption,
 		"reference":        resolved.Reference,
+		"voice_id":         resolved.VoiceID,
 		"speed":            speed,
 		"duration_scale":   durationScale,
 		"response_format":  fmtName,
@@ -449,7 +458,12 @@ func (a *App) handleOpenAISpeech(w http.ResponseWriter, r *http.Request, cfg Con
 	a.apiTotalReqs++
 	a.apiLastSec = synthSec
 	a.mu.Unlock()
-	a.appendAPILog(fmt.Sprintf("POST /v1/audio/speech 200 voice=%s fmt=%s chars=%d %.2fs (Graph x%d)", resolved.VoiceID, fmtName, len([]rune(text)), synthSec, replays))
+	if backendName, _ := meta["backend"].(string); backendName == "speech_cpp" {
+		devName, _ := meta["device"].(string)
+		a.appendAPILog(fmt.Sprintf("POST /v1/audio/speech 200 voice=%s fmt=%s chars=%d %.2fs (speech.cpp/%s)", resolved.VoiceID, fmtName, len([]rune(text)), synthSec, devName))
+	} else {
+		a.appendAPILog(fmt.Sprintf("POST /v1/audio/speech 200 voice=%s fmt=%s chars=%d %.2fs (Graph x%d)", resolved.VoiceID, fmtName, len([]rune(text)), synthSec, replays))
+	}
 
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="speech.%s"`, fmtName))
@@ -462,6 +476,13 @@ func (a *App) handleOpenAISpeech(w http.ResponseWriter, r *http.Request, cfg Con
 }
 
 func (a *App) runQueuedAPISpeech(ctx context.Context, payload map[string]any, timeout time.Duration) ([]byte, map[string]any, int, string) {
+	a.mu.Lock()
+	cfg := a.cfg
+	demo := a.demo
+	a.mu.Unlock()
+	if !demo && cfg.EngineBackend == "speech_cpp" {
+		return a.runSpeechCppAPISpeech(ctx, cfg, payload, timeout)
+	}
 	if timeout < 10*time.Second {
 		timeout = 10 * time.Second
 	}
