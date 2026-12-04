@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Irodori Lab | 10スロット音声管理 &amp; OpenAI互換TTSサーバー</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="header-top">
+    <div class="brand">
+      <span class="mark">I</span>
+      <div>
+        <h1>Irodori Lab <span class="tag">v0.2.0</span> <span id="apiHeaderBadge" class="pill api-badge">OpenAI API 確認中</span></h1>
+        <p>10スロット音声管理 &amp; OpenAI互換 TTS サーバー（Codie / CODE27 連携対応）</p>
+      </div>
+    </div>
+    <div class="header-right">
+      <span id="activeVoicePill" class="pill active-pill">適用中: 未設定</span>
+      <button id="exit" class="quiet">アプリを終了</button>
+    </div>
+  </div>
+  <nav class="tabbar" role="tablist">
+    <button type="button" class="tab-btn active" data-tab="voices" role="tab" aria-selected="true">1. ボイス（10スロット）</button>
+    <button type="button" class="tab-btn" data-tab="api" role="tab" aria-selected="false">2. OpenAI API / Codie 連携</button>
+    <button type="button" class="tab-btn" data-tab="settings" role="tab" aria-selected="false">3. 実行環境・モデル設定</button>
+  </nav>
+</header>
+
+<main>
+  <div id="demoBanner" class="warning hidden">デモモードです。音声モデルを使わず、画面・API 通信確認用のテスト音だけを作成します。性能測定には使えません。</div>
+  <div id="connection" class="error hidden" role="alert"></div>
+
+  <div class="workspace">
+    <div class="primary">
+
+      <!-- ==================== TAB 1: VOICES (10 SLOTS) ==================== -->
+      <div id="tab-voices" class="tab-panel">
+        <div class="voice-top-bar">
+          <div>
+            <span class="bar-label">音声エンジン</span>
+            <strong id="voiceEngineSummary">Irodori-TTS Small-MF</strong>
+          </div>
+          <div class="bar-badges">
+            <span class="pill ok-pill">カスタム音声 10 スロット対応</span>
+            <span id="slotCountPill" class="pill">登録済 0 / 10</span>
+          </div>
+        </div>
+
+        <div class="voice-grid">
+          <!-- Left: Voice Selection & Audition -->
+          <section class="panel">
+            <div class="section-heading">
+              <span class="section-no">01</span>
+              <h2>ボイス選択・試聴</h2>
+              <span id="selectedVoiceIdLabel" class="pill">ID: V-01</span>
+            </div>
+            <div class="panel-body">
+              <div class="field">
+                <label>音声モード</label>
+                <div class="seg-control">
+                  <button type="button" id="voiceModeCustom" class="seg-btn active">カスタム（10スロット）</button>
+                  <button type="button" id="voiceModeDesign" class="seg-btn">参照なし（Voice Design）</button>
+                </div>
+              </div>
+
+              <div id="voiceSelectField" class="field">
+                <label for="voiceSelect">使用するボイス <small>OpenAI API の既定ボイス</small></label>
+                <select id="voiceSelect"></select>
+              </div>
+
+              <div class="field">
+                <label for="default_caption">話し方・感情（Caption）<small>任意・API 既定値にも使用</small></label>
+                <input id="default_caption" maxlength="500" placeholder="例：落ち着いた明るい声で、自然な日本語で話す。">
+              </div>
+
+              <div class="field">
+                <label for="duration_scale">発話の長さ補正（語尾崩れ対策）<small id="durationScaleVal">0.85</small></label>
+                <input type="range" id="duration_scale" min="0.65" max="1.20" step="0.05" value="0.85">
+                <p class="help">語尾に余計な音・ノイズが入る場合は <code>0.80〜0.85</code> へ下げ、早口すぎる場合は <code>0.95〜1.00</code> へ上げてください。</p>
+              </div>
+
+              <div class="field">
+                <label for="auditionText">試聴テキスト</label>
+                <textarea id="auditionText" rows="3" maxlength="1200">初めまして、お会いできてとても嬉しいです。晴れの日も雨の日も、ずっとそばにいるので、仲良くしてくださいね。</textarea>
+              </div>
+
+              <div class="btn-split">
+                <button type="button" id="auditionBtn">試聴（生成して再生）</button>
+                <button type="button" id="applyVoiceBtn" class="accent-button">適用</button>
+              </div>
+              <p id="voiceActionMsg" class="help"></p>
+            </div>
+          </section>
+
+          <!-- Right: 10 Custom Voice Slots -->
+          <section class="panel">
+            <div class="section-heading">
+              <span class="section-no">02</span>
+              <h2>カスタム音声（10 スロット）</h2>
+            </div>
+            <div class="panel-body">
+              <p class="help top-help">明瞭な参照音声（WAV / MP3 / FLAC 等）を各スロットへ登録し、使いたい声を選んで「適用」します。</p>
+              <div id="slotsGrid" class="slots-grid"></div>
+
+              <div class="slot-editor">
+                <div class="slot-editor-head">
+                  <div>
+                    <span id="editorSlotBadge" class="slot-badge">V-01</span>
+                    <span id="editorSlotState" class="slot-state">空</span>
+                  </div>
+                  <span class="help inline-help">API 指定名: <code id="editorApiVoiceId">V-01</code></span>
+                </div>
+
+                <div class="field">
+                  <label for="slotNameInput">表示名</label>
+                  <div class="pathrow">
+                    <input id="slotNameInput" maxlength="40" placeholder="例：あかり / 落ち着いた声">
+                    <button type="button" id="saveSlotNameBtn">保存</button>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>参照音声ファイル <small id="voicesDirHint">data\voices にコピー保存</small></label>
+                  <div class="file-card">
+                    <div id="editorFileInfo" class="file-info">未登録 — WAV / MP3 / FLAC を選択して登録してください</div>
+                    <div class="row buttons">
+                      <button type="button" id="uploadSlotFileBtn" class="accent-sm">音声ファイルを選択</button>
+                      <input type="file" id="slotFileInput" class="hidden" accept=".wav,.flac,.mp3,.m4a,.ogg,.opus,.aac,.webm">
+                      <button type="button" id="playRefBtn" disabled>元音声を再生</button>
+                      <button type="button" id="deleteSlotBtn" class="danger-quiet" disabled>削除</button>
+                    </div>
+                    <audio id="refAudio" controls class="hidden"></audio>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- ==================== TAB 2: OPENAI API / CODIE ==================== -->
+      <div id="tab-api" class="tab-panel hidden">
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">01</span>
+            <h2>OpenAI 互換 API サーバー設定</h2>
+          </div>
+          <div class="panel-body">
+            <div class="toggle-row">
+              <label class="toggle-label">
+                <input type="checkbox" id="api_enabled">
+                <span>
+                  <strong>OpenAI 互換 API サーバーを有効にする</strong>
+                  <small>管理 UI とは別ポートで <code>/v1/models</code>・<code>/v1/audio/voices</code>・<code>/v1/audio/speech</code> を提供</small>
+                </span>
+              </label>
+              <span id="apiListenTag" class="tag">停止中</span>
+            </div>
+
+            <div class="grid-three">
+              <div class="field span-two">
+                <label for="api_bind">待ち受け範囲 <small>Codie 端末から接続する場合は LAN を選択</small></label>
+                <select id="api_bind">
+                  <option value="127.0.0.1">127.0.0.1（この PC 内のみ）</option>
+                  <option value="0.0.0.0">0.0.0.0（LAN 内の Codie 端末から接続可）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api_port">API ポート番号</label>
+                <input type="number" id="api_port" min="1024" max="65535">
+              </div>
+            </div>
+
+            <div class="grid-two">
+              <div class="field">
+                <label for="api_key">API キー（Bearer 認証）<small>空欄で認証なし・LAN 公開時は設定推奨</small></label>
+                <div class="pathrow">
+                  <input id="api_key" spellcheck="false" maxlength="256" placeholder="空欄なら認証なし">
+                  <button type="button" id="genApiKeyBtn">自動生成</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="api_model_name">公開モデル ID <small>/v1/models に表示</small></label>
+                <input id="api_model_name" spellcheck="false" maxlength="128" placeholder="irodori-tts">
+              </div>
+            </div>
+
+            <div class="grid-three">
+              <div class="field">
+                <label for="api_default_format">既定の音声形式</label>
+                <select id="api_default_format">
+                  <option value="wav">wav（無圧縮・低遅延）</option>
+                  <option value="mp3">mp3（OpenAI 標準・軽量）</option>
+                  <option value="opus">opus</option>
+                  <option value="flac">flac</option>
+                  <option value="pcm">pcm（raw int16）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="api_chunk_min_chars">長文分割の最小文字数</label>
+                <input type="number" id="api_chunk_min_chars" min="10" max="500">
+              </div>
+              <div class="field">
+                <label for="api_timeout_seconds">待機タイムアウト（秒）</label>
+                <input type="number" id="api_timeout_seconds" min="30" max="600">
+              </div>
+            </div>
+
+            <div class="check-stack">
+              <label class="checkline"><input type="checkbox" id="api_chunking_enabled">文末（。！？）や長文の読点で自動分割し、後半の音崩れを防止する（推奨）</label>
+              <label class="checkline"><input type="checkbox" id="api_accept_any_model">クライアントから別のモデル名（例: <code>tts-1</code>）が送られても受け入れる</label>
+              <label class="checkline"><input type="checkbox" id="api_fallback_voice">未登録の音声 ID（例: <code>alloy</code> や <code>C-02</code>）が来た場合は「適用中」スロットで代替する</label>
+              <label class="checkline"><input type="checkbox" id="api_keep_alive">ブラウザを閉じてもバックグラウンド・タスクトレイで常駐する</label>
+            </div>
+
+            <div class="row buttons mt-12">
+              <button type="button" id="saveApiBtn" class="accent-sm">API 設定を保存・適用</button>
+              <button type="button" id="testApiBtn">/v1/audio/speech 疎通テスト</button>
+              <span id="apiSaveStatus" class="help inline-help"></span>
+            </div>
+            <div id="apiErrorBox" class="error hidden"></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">02</span>
+            <h2>Codie（CODE27）接続設定ガイド</h2>
+          </div>
+          <div class="panel-body">
+            <div id="lanIpRow" class="field">
+              <label for="lanIpSelect">この PC の接続先アドレス（Codie 端末から見える LAN IP を選択）</label>
+              <select id="lanIpSelect"></select>
+            </div>
+
+            <div class="codie-cards">
+              <div class="codie-card">
+                <div class="codie-label">ベース URL（custom_openai_compatible）</div>
+                <div class="copy-row">
+                  <code id="codieBaseUrl">http://127.0.0.1:8088/v1</code>
+                  <button type="button" id="copyBaseUrlBtn">コピー</button>
+                </div>
+              </div>
+              <div class="codie-card">
+                <div class="codie-label">音声合成モデル設定（Codie 画面）</div>
+                <div class="codie-kv">
+                  <div>API 形式: <code>openai_audio_speech</code></div>
+                  <div>モデル: <code id="codieModelOut">irodori-tts</code>　音声: <code id="codieVoiceOut">V-01</code></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="codie-card mt-12">
+              <div class="copy-row">
+                <span class="codie-label">疎通確認コマンド（curl）</span>
+                <button type="button" id="copyCurlBtn">コピー</button>
+              </div>
+              <pre id="curlSample" class="code-pre"></pre>
+            </div>
+            <p class="help">LAN 内の Codie 端末（1.6.0）から接続する場合は、待ち受け範囲を <code>0.0.0.0</code> に設定し、Windows ファイアウォールで選択した TCP ポートの受信を許可してください。詳細は同梱の <code>SETUP.md</code> を参照してください。</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">03</span>
+            <h2>API リクエストログ</h2>
+            <span id="apiMetricsPill" class="pill">処理 0 回 · キュー 0</span>
+          </div>
+          <div class="panel-body">
+            <pre id="apiLogs">まだ API リクエストはありません。</pre>
+          </div>
+        </section>
+      </div>
+
+      <!-- ==================== TAB 3: SETUP / ENGINE SETTINGS ==================== -->
+      <div id="tab-settings" class="tab-panel hidden">
+        <div class="notice">
+          <strong>初回セットアップについて：</strong> このアプリには Python・PyTorch・Irodori-TTS 本体は同梱していません。同梱の <code>SETUP.md</code> の手順で導入した後、下の <code>python.exe</code> 等のパスを指定して「環境を診断」を実行してください。
+        </div>
+
+        <details id="runtimeDetails" class="panel" open>
+          <summary><span class="section-no">01</span> 実行環境のパス設定 <span class="summary-note">導入済みの Python・Irodori-TTS を指定</span></summary>
+          <div class="panel-body">
+            <div class="field">
+              <label for="python">Python 実行ファイル（<code>python.exe</code>）<small>必須</small></label>
+              <div class="pathrow">
+                <input id="python" spellcheck="false" placeholder="例: C:\irodori\Irodori-TTS\.venv\Scripts\python.exe">
+                <button type="button" data-browse="python">ファイルを選択</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="source_dir">Irodori-TTS ソースフォルダー <small>通常は空欄で OK（pip / uv 導入済みなら不要）</small></label>
+              <div class="pathrow">
+                <input id="source_dir" spellcheck="false" placeholder="例: C:\irodori\Irodori-TTS（空欄可）">
+                <button type="button" data-browse="source">フォルダーを選択</button>
+              </div>
+              <p class="help">クローンした <code>Irodori-TTS</code> フォルダーを直接参照する場合のみ指定します（<code>src</code> や <code>irodori_tts</code> を選んでも自動補正します）。</p>
+            </div>
+            <div class="field">
+              <label for="cache_dir">Hugging Face キャッシュ（<code>HF_HOME</code>）<small><code>hub</code> フォルダーの親</small></label>
+              <div class="pathrow">
+                <input id="cache_dir" spellcheck="false">
+                <button type="button" data-browse="cache">フォルダーを選択</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="checkpoint">ローカルモデル <code>.safetensors</code> <small>任意・空欄なら選択モデルをキャッシュから検索</small></label>
+              <div class="pathrow">
+                <input id="checkpoint" spellcheck="false" placeholder="任意: …\model.safetensors">
+                <button type="button" data-browse="checkpoint">ファイルを選択</button>
+              </div>
+            </div>
+            <div class="row buttons">
+              <button id="save">設定を保存</button>
+              <button id="diagnose">環境を診断</button>
+              <span id="saved" class="help inline-help"></span>
+            </div>
+            <div id="diagnosticBox" class="diagnostic hidden"></div>
+          </div>
+        </details>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">02</span>
+            <h2>音声モデル・推論オプション（UI / OpenAI API 共通）</h2>
+          </div>
+          <div class="panel-body">
+            <div class="field">
+              <label for="preset">音声モデル / 量子化</label>
+              <select id="preset">
+                <option value="mf">Small-MF — 量子化なし（4ステップ・推奨）</option>
+                <option value="mf_int8">Small-MF + 実行時INT8量子化（要 torchao）</option>
+                <option value="mf_int4">Small-MF + 実行時INT4量子化（要 torchao）</option>
+                <option value="rf_int8">Small-Quantized / INT8 — 通常RFモデル（40ステップ）</option>
+                <option value="rf_int4">Small-Quantized / INT4 — 通常RFモデル（40ステップ）</option>
+              </select>
+              <p id="presetNote" class="help"></p>
+            </div>
+
+            <div class="toggle-row">
+              <label class="toggle-label">
+                <input type="checkbox" id="graphs">
+                <span>
+                  <strong>CUDA Graph を使う（OpenAI API でも有効）</strong>
+                  <small>2回目以降の生成を大幅高速化。非対応時は安全に通常推論へフォールバック</small>
+                </span>
+              </label>
+              <span class="tag">推奨</span>
+            </div>
+
+            <label class="checkline">
+              <input type="checkbox" id="allow_download">不足モデル・依存アセットの Hugging Face ダウンロードを許可する
+            </label>
+            <p class="help">初回にモデル未取得の場合はチェックを入れてダウンロードを許可してください（数 GB 規模）。取得後はオフラインでも動作します。</p>
+
+            <details class="advanced">
+              <summary>メモリ保護・詳細設定</summary>
+              <div class="grid-three">
+                <div class="field"><label for="max_graphs">Graph保持数</label><input type="number" id="max_graphs" min="1" max="8"></div>
+                <div class="field"><label for="graph_budget_mib">保持の目安上限（MiB）</label><input type="number" id="graph_budget_mib" min="64" max="4096" step="64"></div>
+                <div class="field"><label for="free_guard_mib">空きVRAMの目安（MiB）</label><input type="number" id="free_guard_mib" min="256" max="8192" step="256"></div>
+                <div class="field">
+                  <label for="bucket_frames">マスク付きパディング</label>
+                  <select id="bucket_frames">
+                    <option value="0">なし（長さそのまま）</option>
+                    <option value="4">4フレーム【実験】</option>
+                    <option value="8">8フレーム【実験】</option>
+                    <option value="16">16フレーム【実験】</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="device">推論デバイス</label>
+                  <select id="device">
+                    <option value="cuda">CUDA / GPU</option>
+                    <option value="cpu">CPU（非量子化MFのみ）</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="codec_device">音声コーデック</label>
+                  <select id="codec_device">
+                    <option value="cuda">CUDA / GPU</option>
+                    <option value="cpu">CPU（省VRAM用）</option>
+                  </select>
+                </div>
+                <div class="field"><label for="idle_unload_seconds">待機後にエンジン終了（秒）</label><input type="number" id="idle_unload_seconds" min="30" max="3600" step="30"></div>
+              </div>
+              <p class="help">設定変更時は右上の「設定を保存」を押してください。API 設定・ボイス切替だけの場合はモデルを再読み込みしません。</p>
+            </details>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- ==================== RIGHT SIDEBAR (ALWAYS VISIBLE) ==================== -->
+    <aside>
+      <section class="panel status-panel" aria-live="polite">
+        <div class="section-heading">
+          <h2>処理状態</h2>
+          <span id="engineBadge" class="pill">エンジン未起動</span>
+        </div>
+        <div class="panel-body">
+          <div class="status-main">
+            <span id="spinner" class="spinner hidden" aria-label="処理中"></span>
+            <span id="idleDot" class="idle-dot"></span>
+            <div>
+              <strong id="phase">起動しています</strong>
+              <div class="elapsed"><span id="elapsed">—</span><small>経過時間</small></div>
+            </div>
+          </div>
+          <div id="stepLine" class="help"></div>
+          <progress id="stepProgress" class="hidden" max="1" value="0"></progress>
+          <p id="heartbeat" class="help">環境を確認してから開始してください。</p>
+          <div class="row buttons">
+            <button id="cancel" disabled>キャンセル</button>
+            <button id="stop" class="danger-quiet" disabled>エンジン終了 / VRAM解放</button>
+          </div>
+          <div id="errorBox" class="error hidden" role="alert"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="section-heading"><h2>直近の計測・再生</h2></div>
+        <div class="panel-body">
+          <div class="metrics">
+            <div><span>音声生成</span><strong id="metricTime">—</strong><small>モデル読込は別</small></div>
+            <div><span>Graph再実行</span><strong id="metricGraph">—</strong><small>今回の利用回数</small></div>
+            <div><span>PyTorch最大確保</span><strong id="metricMemory">—</strong><small>allocated</small></div>
+            <div><span>GPU空き</span><strong id="metricFree">—</strong><small>終了時の観測値</small></div>
+          </div>
+          <p id="metricDetail" class="help">まだ実測値はありません。</p>
+          <audio id="audio" controls class="hidden"></audio>
+          <p id="audioNote" class="help"></p>
+        </div>
+      </section>
+
+      <details class="panel">
+        <summary>イベント / Graph の状態</summary>
+        <div class="panel-body"><pre id="events"></pre></div>
+      </details>
+      <div class="footnote" id="keepAliveNote">ブラウザを閉じてもタスクトレイに常駐して動作を続けます。トレイアイコンをクリックすると管理画面を再度開けます。終了する場合はトレイの右クリックメニューまたは右上の「アプリを終了」を押してください。</div>
+    </aside>
+  </div>
+
+  <footer>
+    <span id="dataDir"></span>
+    <span>Irodori Lab v0.2.0 · OpenAI互換 TTS &amp; 10スロット音声管理</span>
+  </footer>
+</main>
+</body>
+</html>

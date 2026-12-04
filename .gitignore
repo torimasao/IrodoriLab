@@ -1,0 +1,29 @@
+# Local runtime data, logs, outputs, voices, caches
+data/
+*.log
+
+# Python caches & virtual environments
+**/__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# Local build & release artifacts (distribute EXE via GitHub Releases)
+IrodoriLab.exe
+IrodoriLab-rebuilt.exe
+*.zip
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Legacy 0.1.0-alpha1 verification logs
+docs/BUILD_INFO.json
+docs/TEST_REPORT.md
+docs/UI-preview.png
+docs/browser-integration-status.json
+docs/go-test-results.txt
+docs/python-test-results.txt
+docs/python-test-results.xml
+docs/ui-dom-console.txt
+docs/ui-dom-results.json
