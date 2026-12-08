@@ -27,3 +27,14 @@ docs/python-test-results.txt
 docs/python-test-results.xml
 docs/ui-dom-console.txt
 docs/ui-dom-results.json
+
+# Local LINE bridge & secret vault state
+*.exe
+__pycache__/
+*.pyc
+vault.bin
+config.json
+state.json
+worker-config.json
+engine.log*
+.env

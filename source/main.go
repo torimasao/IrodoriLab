@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"embed"
 	"encoding/hex"
@@ -26,9 +27,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"irodori-lab/internal/linebridge"
 )
 
-const version = "0.3.0"
+const version = "0.4.2"
 
 //go:embed web/* backend/*.py
 var assets embed.FS
@@ -98,8 +101,9 @@ type State struct {
 	Engine        map[string]any   `json:"engine"`
 	Diagnostic    map[string]any   `json:"diagnostic"`
 	Results       []map[string]any `json:"results"`
-	Events        []map[string]any `json:"events"`
-	API           APIStatus        `json:"api"`
+	Events        []map[string]any        `json:"events"`
+	API           APIStatus               `json:"api"`
+	Line          *linebridge.QuickStatus `json:"line,omitempty"`
 }
 
 type Worker struct {
@@ -144,6 +148,7 @@ type App struct {
 	apiWaiters        map[string]chan apiJobResult
 	apiPending        map[string]map[string]any
 	jobSem            chan struct{}
+	lineSvc           *linebridge.Service
 }
 
 func randomID() string {
@@ -696,10 +701,16 @@ func (a *App) handler() http.Handler {
 			switch r.URL.Path {
 			case "/api/state":
 				apiSt := a.snapshotAPIStatus()
+				var lineQs *linebridge.QuickStatus
+				if svc := a.getLineService(); svc != nil {
+					qs := svc.QuickStatus()
+					lineQs = &qs
+				}
 				a.mu.Lock()
 				a.lastSeen = time.Now()
 				st := a.state
 				st.API = apiSt
+				st.Line = lineQs
 				jsonReply(w, 200, st)
 				a.mu.Unlock()
 				return
@@ -748,12 +759,20 @@ func (a *App) handler() http.Handler {
 					http.ServeFile(w, r, filepath.Join(a.data, "outputs", name))
 					return
 				}
+				if strings.HasPrefix(r.URL.Path, "/api/line/") {
+					a.handleLineGET(w, r)
+					return
+				}
 			}
 			http.NotFound(w, r)
 			return
 		}
 		if r.Method != "POST" {
 			http.Error(w, "Method not allowed", 405)
+			return
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/line/") {
+			a.handleLinePOST(w, r)
 			return
 		}
 		if r.URL.Path == "/api/voices/upload" {
@@ -849,6 +868,15 @@ func (a *App) handler() http.Handler {
 			if err := validateConfig(c); err != nil {
 				jsonReply(w, 400, map[string]any{"error": err.Error()})
 				return
+			}
+			if c.APIEnabled {
+				if svc := a.getLineService(); svc != nil {
+					lcfg := svc.Store.Config()
+					if lcfg.WebhookEnabled && lcfg.WebhookPort == c.APIPort {
+						jsonReply(w, 400, map[string]any{"error": fmt.Sprintf("API ポート (%d) が LINE Webhook ポートと重複しています", c.APIPort)})
+						return
+					}
+				}
 			}
 			a.mu.Lock()
 			busy := a.state.Busy
@@ -1310,6 +1338,12 @@ func history(data string) []map[string]any {
 	}
 	return rows
 }
+func trayInstanceKey(dataDir string) string {
+	clean := strings.ToLower(filepath.Clean(dataDir))
+	sum := sha256.Sum256([]byte(clean))
+	return "IrodoriLabInstance-" + hex.EncodeToString(sum[:8])
+}
+
 func run() error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -1324,6 +1358,12 @@ func run() error {
 	data, err := filepath.Abs(*dataArg)
 	if err != nil {
 		return err
+	}
+	instanceKey := trayInstanceKey(data)
+	if !*noTray && !*noBrowser {
+		if activateExistingTrayInstance(instanceKey) {
+			return nil
+		}
 	}
 	if err = extractBackend(data); err != nil {
 		return err
@@ -1360,6 +1400,7 @@ func run() error {
 		jobSem:     make(chan struct{}, 1),
 	}
 	app.syncAPIServer()
+	app.initLineService()
 	server := &http.Server{Handler: app.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 330 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	url := "http://" + app.host + "/#" + app.token
 	fmt.Println("Irodori Lab " + version)
@@ -1371,6 +1412,7 @@ func run() error {
 	trayActive := false
 	if !*noTray {
 		stopTray, trayActive = startTray(
+			instanceKey,
 			"Irodori Lab "+version+" — クリックで管理画面を開く",
 			func() { _ = openURL(url) },
 			func() {
@@ -1412,7 +1454,7 @@ func run() error {
 				case <-ticker.C:
 					app.mu.Lock()
 					idle := time.Since(app.lastSeen)
-					keepAlive := trayActive || (app.cfg.APIEnabled && app.cfg.APIKeepAlive && app.apiServer != nil)
+					keepAlive := trayActive || (app.cfg.APIEnabled && app.cfg.APIKeepAlive && app.apiServer != nil) || (app.lineSvc != nil && app.lineSvc.KeepAliveNeeded())
 					app.mu.Unlock()
 					if !keepAlive && idle > 120*time.Second {
 						app.shutdown()
@@ -1424,6 +1466,9 @@ func run() error {
 	}
 	<-app.closing
 	stopTray()
+	if svc := app.getLineService(); svc != nil {
+		svc.Close()
+	}
 	app.stopAPIServer()
 	app.ops.Lock()
 	app.stopWorker(true)

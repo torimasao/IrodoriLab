@@ -148,6 +148,21 @@ button.danger-quiet{font-size:11px;color:#ffc4c4;background:transparent}
 .codie-kv{font-size:12px;display:flex;flex-direction:column;gap:4px}
 .code-pre{margin-top:8px;background:#08101c;border:1px solid #1e3046;border-radius:6px;padding:10px;max-height:140px}
 
+/* LINE Tab */
+.line-kpi-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}
+.line-kpi-card{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:11px 14px;min-width:0}
+.line-kpi-label{font-size:11px;color:var(--muted);margin-bottom:4px}
+.line-kpi-val{font-size:15px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line-kpi-sub{font-size:11px;color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line-output{max-height:220px;color:#d6e4f7;margin-top:10px}
+.line-subsection{border-top:1px solid var(--border);margin-top:16px;padding-top:14px}
+.line-subhead{font-size:13px;font-weight:650;color:#d7e5f7;margin:0 0 10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.badge-inline{font-size:10px;padding:2px 6px;border-radius:4px;font-weight:600;border:1px solid var(--border);color:var(--muted);background:#0d1726}
+.badge-inline.ok{color:var(--ok);border-color:#2a634b;background:#123027}
+.badge-inline.warn{color:var(--gold);border-color:var(--gold-border);background:var(--gold-bg)}
+.badge-inline.err{color:var(--danger);border-color:#854253;background:#3c202a}
+.pair-code-input{max-width:130px;text-align:center;font-family:Consolas,monospace;letter-spacing:.12em;font-weight:700}
+
 /* Right Sidebar */
 aside{position:sticky;top:16px}
 .status-main{display:flex;align-items:center;gap:14px;min-height:84px}

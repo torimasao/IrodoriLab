@@ -1,7 +1,7 @@
-﻿Irodori Lab v0.3.0 クイックスタート
+Irodori Lab v0.4.2 クイックスタート
 
 1. Python・Irodori-TTS・speech.cpp・ffmpeg 本体は同梱していません。
-   まず同梱の SETUP.md を見て、以下のどちらかの環境を準備してください。
+   音声合成を使う場合は、同梱の SETUP.md を見て以下のどちらかの環境を準備してください。
    - 方式 A（おすすめ・Python不要）: speech.cpp（Windows Vulkan版）+ ffmpeg.exe
    - 方式 B（NVIDIA CUDA 向け）    : Python + PyTorch + Irodori-TTS
 
@@ -9,7 +9,8 @@
    speech.exe（または python.exe）のパスを設定して「環境を診断」を実行します。
    ※デュアルGPUノートで speech.cpp を使う場合は「デバイス一覧を取得」から
      内蔵 Radeon（例: Vulkan1）を選ぶと安定します。
-   ※ブラウザーを閉じてもタスクトレイの「I」アイコンからいつでも開き直せます。
+   ※ブラウザーを閉じてもタスクトレイの「I」アイコンからいつでも開き直せます
+     （見当たらないときは IrodoriLab.exe を再度開くと既存管理画面を再表示します）。
 
 3. 「1. ボイス（10スロット）」で V-01〜V-10 に参照音声を登録し、
    試聴後に「適用」を押します。
@@ -17,3 +18,7 @@
 4. 「2. OpenAI API / Codie 連携」で API サーバーを有効にし、
    表示されたベース URL（http://<IP>:8088/v1）とモデル名（irodori-tts）を
    Codie や OpenAI 互換クライアントへ設定してご利用ください。
+
+5. 「4. LINE 連携（自発会話・チャット）」で CODE27 本体と LINE 公式アカウントを連携すると、
+   1日6回の自発会話や外出先からの双方向チャット（Tailscale Funnel 対応）が利用できます。
+   詳しい手順は同梱の LINE_SETUP.md をご覧ください。

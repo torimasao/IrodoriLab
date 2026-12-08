@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Irodori Lab | 10スロット音声管理 &amp; OpenAI互換TTSサーバー</title>
+  <title>Irodori Lab | 音声管理・OpenAI互換TTS・CODE27 LINE連携</title>
   <link rel="stylesheet" href="/style.css">
   <script defer src="/app.js"></script>
 </head>
@@ -13,8 +13,8 @@
     <div class="brand">
       <span class="mark">I</span>
       <div>
-        <h1>Irodori Lab <span class="tag">v0.3.0</span> <span id="apiHeaderBadge" class="pill api-badge">OpenAI API 確認中</span></h1>
-        <p>10スロット音声管理 &amp; OpenAI互換 TTS サーバー（Codie / CODE27 連携対応）</p>
+        <h1>Irodori Lab <span class="tag">v0.4.2</span> <span id="apiHeaderBadge" class="pill api-badge">OpenAI API 確認中</span> <span id="lineHeaderBadge" class="pill api-badge stopped">○ LINE: 確認中</span></h1>
+        <p>10スロット音声管理・OpenAI互換 TTS・CODE27 LINE連携（自発会話 / 双方向チャット）</p>
       </div>
     </div>
     <div class="header-right">
@@ -26,6 +26,7 @@
     <button type="button" class="tab-btn active" data-tab="voices" role="tab" aria-selected="true">1. ボイス（10スロット）</button>
     <button type="button" class="tab-btn" data-tab="api" role="tab" aria-selected="false">2. OpenAI API / Codie 連携</button>
     <button type="button" class="tab-btn" data-tab="settings" role="tab" aria-selected="false">3. 実行環境・モデル設定</button>
+    <button type="button" class="tab-btn" data-tab="line" role="tab" aria-selected="false">4. LINE 連携（自発会話・チャット）</button>
   </nav>
 </header>
 
@@ -488,6 +489,237 @@
         </section>
         </div>
       </div>
+
+      <!-- ==================== TAB 4: CODE27 LINE BRIDGE ==================== -->
+      <div id="tab-line" class="tab-panel hidden">
+        <div class="line-kpi-grid">
+          <div class="line-kpi-card">
+            <div class="line-kpi-label">CODE27 本体接続</div>
+            <div class="line-kpi-val" id="lineDeviceKpi">未確認</div>
+            <div class="line-kpi-sub" id="lineDeviceKpiSub">タブ4を開いて確認</div>
+          </div>
+          <div class="line-kpi-card">
+            <div class="line-kpi-label">LINE 認証 / 自発会話</div>
+            <div class="line-kpi-val" id="lineAutoKpi">未設定 / OFF</div>
+            <div class="line-kpi-sub" id="lineTodayKpi">本日送信 0 / 6 · 今月 0 / 190</div>
+          </div>
+          <div class="line-kpi-card">
+            <div class="line-kpi-label">双方向 Webhook 受信</div>
+            <div class="line-kpi-val" id="lineWebhookKpi">停止中</div>
+            <div class="line-kpi-sub" id="lineWebhookKpiSub">ポート 18091（ローカル分離）</div>
+          </div>
+        </div>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">01</span>
+            <h2>CODE27 本体との接続・ペアリング</h2>
+            <button type="button" id="lineRefreshBtn">最新状態を確認</button>
+          </div>
+          <div class="panel-body">
+            <p class="help top-help">CODE27 本体と直接通信するために初回のみ 6 桁コードでペアリングします（署名鍵は Windows DPAPI で暗号化保存されます）。</p>
+            <div class="field">
+              <label for="line_device_url">CODE27 本体の URL <small>自宅 LAN IP または localhost（例: <code>http://192.168.1.50:18081</code>）</small> <span id="linePairStatusPill" class="badge-inline">未ペアリング</span></label>
+              <div class="row buttons">
+                <input id="line_device_url" class="grow" spellcheck="false" placeholder="http://192.168.1.50:18081">
+                <button type="button" id="linePairBeginBtn" class="accent-sm">ペアリングコードを発行</button>
+                <input id="linePairCode" class="pair-code-input" maxlength="12" spellcheck="false" placeholder="6桁コード">
+                <button type="button" id="linePairConfirmBtn">確定</button>
+                <button type="button" id="lineDeviceTestBtn">接続テスト</button>
+              </div>
+              <p id="linePairMsg" class="help"></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">02</span>
+            <h2>動作検証・テスト送信</h2>
+          </div>
+          <div class="panel-body">
+            <div class="grid-three">
+              <div class="field">
+                <label for="line_test_mode">生成テスト時の話題モード</label>
+                <select id="line_test_mode">
+                  <option value="auto">自動（バラエティ重視・興味/トレンド/天気/気遣い）</option>
+                  <option value="interest">興味キーワードの最新情報</option>
+                  <option value="trend">グルメ・エンタメ等のトレンド</option>
+                  <option value="weather">天気・傘チェック優先</option>
+                  <option value="news">一般最新ニュース優先</option>
+                  <option value="daily_care">時間帯の気遣いトーク</option>
+                  <option value="hobby">趣味・好みの質問雑談</option>
+                  <option value="seasonal">季節・曜日の小話</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="line_test_target">テスト送信 / 生成対象</label>
+                <select id="line_test_target">
+                  <option value="user">個人チャット（1対1）</option>
+                  <option value="group">グループチャット</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="line_ping_text">LINE 単体疎通テスト文面（任意）</label>
+                <input id="line_ping_text" maxlength="200" placeholder="空欄なら規定の疎通テスト文を送信">
+              </div>
+            </div>
+            <div class="row buttons">
+              <button type="button" id="lineTestTopicsBtn">1. 天気・興味・ニュース取得テスト</button>
+              <button type="button" id="lineTestPreviewBtn">2. 話題プレビュー生成（無料）</button>
+              <button type="button" id="lineTestPushBtn" class="accent-sm">3. 今すぐ LINE へ 1 通テスト送信</button>
+              <button type="button" id="lineTestPingBtn">LINE 単体疎通テスト</button>
+            </div>
+            <p id="lineActionStatus" class="help"></p>
+            <pre id="lineTestOutput" class="code-pre line-output">ここに天気・ニュース取得結果やプレビュー文面が表示されます。</pre>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">03</span>
+            <h2>今日の自発会話スケジュール（8:00〜23:00）</h2>
+            <button type="button" id="lineRerollBtn">未送信枠を再抽選</button>
+          </div>
+          <div class="panel-body">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>枠</th><th>予定時刻</th><th>状態</th><th>話題 / 結果</th></tr>
+                </thead>
+                <tbody id="lineSlotsBody">
+                  <tr><td colspan="4" class="empty">スケジュールを読み込んでいます…</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p class="help">設定時刻から 20 分以上過ぎた過去枠（PC 電源 OFF 等）は自動スキップされ、起動直後の連続送信を防ぎます。</p>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">04</span>
+            <h2>LINE 認証情報・自発会話・双方向チャット設定</h2>
+          </div>
+          <div class="panel-body">
+            <h3 class="line-subhead">LINE Developers 認証情報 <small>data\line\vault.bin に DPAPI 暗号化保存 · 空欄で既存値を維持</small></h3>
+            <div class="field">
+              <label for="line_channel_token">Channel Access Token（長期） <span id="lineTokenBadge" class="badge-inline">未設定</span></label>
+              <input type="password" id="line_channel_token" autocomplete="off" spellcheck="false" placeholder="変更する場合のみ新しいトークンを入力">
+            </div>
+            <div class="grid-two">
+              <div class="field">
+                <label for="line_channel_secret">Channel Secret <span id="lineSecretBadge" class="badge-inline">未設定</span></label>
+                <input type="password" id="line_channel_secret" autocomplete="off" spellcheck="false" placeholder="変更する場合のみ入力">
+              </div>
+              <div class="field">
+                <label for="line_user_id">あなたの LINE User ID <span id="lineUserBadge" class="badge-inline">未設定</span></label>
+                <input type="password" id="line_user_id" autocomplete="off" spellcheck="false" placeholder="U から始まる 33 文字の ID（変更時のみ）">
+              </div>
+            </div>
+
+            <div class="line-subsection">
+              <h3 class="line-subhead">自発会話・天気＆ニュース設定</h3>
+              <div class="toggle-row">
+                <label class="toggle-label">
+                  <input type="checkbox" id="line_enabled">
+                  <span>
+                    <strong>キャラクターからの自発会話（自動送信）を有効にする</strong>
+                    <small>指定時間帯内でランダムに話しかけます。月間無料枠 200 通以内の安全ガード付き</small>
+                  </span>
+                </label>
+              </div>
+              <div class="grid-three">
+                <div class="field"><label for="line_daily_count">1 日の送信回数 (1〜12)</label><input type="number" id="line_daily_count" min="1" max="12"></div>
+                <div class="field"><label for="line_start_hour">開始時刻 (0〜22 時)</label><input type="number" id="line_start_hour" min="0" max="22"></div>
+                <div class="field"><label for="line_end_hour">終了時刻 (1〜24 時)</label><input type="number" id="line_end_hour" min="1" max="24"></div>
+              </div>
+              <div class="grid-three">
+                <div class="field"><label for="line_monthly_push_limit">月間 Push 安全上限 (〜200)</label><input type="number" id="line_monthly_push_limit" min="1" max="200"></div>
+                <div class="field"><label for="line_weather_city">天気の地域名</label><input id="line_weather_city" placeholder="例: 東京 / 大阪 / 札幌"></div>
+                <div class="field"><label for="line_topic_keywords">興味キーワード（カンマ区切り）</label><input id="line_topic_keywords" placeholder="例: テクノロジー, アニメ, 映画"></div>
+              </div>
+              <label class="checkline"><input type="checkbox" id="line_save_device_history">自発会話を自宅の CODE27 本体履歴にも保存する（<strong>ON にすると自宅本体側でも音声読み上げが走ります</strong>）</label>
+            </div>
+
+            <div class="line-subsection">
+              <h3 class="line-subhead">双方向チャット・グループチャット設定</h3>
+              <div class="toggle-row">
+                <label class="toggle-label">
+                  <input type="checkbox" id="line_webhook_enabled">
+                  <span>
+                    <strong>LINE Webhook 受信サーバーを起動する（双方向チャット用）</strong>
+                    <small>管理画面・TTS API とは完全分離したローカルポートで <code>/line/webhook</code> と <code>/healthz</code> のみ受付</small>
+                  </span>
+                </label>
+                <span id="lineWebhookTag" class="tag">停止中</span>
+              </div>
+              <div class="grid-two">
+                <div class="field">
+                  <label for="line_webhook_port">Webhook ポート番号（初期値 <code>18091</code>）</label>
+                  <input type="number" id="line_webhook_port" min="1024" max="65535">
+                </div>
+                <div class="field">
+                  <label for="line_reply_speech">1 対 1 返信時の本体発声</label>
+                  <select id="line_reply_speech">
+                    <option value="none">none（LINE のみ返信・自宅本体は無音）</option>
+                    <option value="device">device（自宅の CODE27 本体でも読み上げ）</option>
+                  </select>
+                </div>
+              </div>
+              <div class="check-stack">
+                <label class="checkline"><input type="checkbox" id="line_allow_only_user">設定した自分の LINE User ID からの 1 対 1 メッセージ（テキスト・スタンプ・画像）のみ許可する（推奨）</label>
+                <label class="checkline"><input type="checkbox" id="line_fallback_push">応答に時間がかかり ReplyToken が期限切れになった場合、月間 Push 枠で代替返信する</label>
+                <label class="checkline"><input type="checkbox" id="line_group_enabled">グループチャットでの返信を許可する（<code>retention=none</code> 固定で記憶非共有）</label>
+                <label class="checkline"><input type="checkbox" id="line_group_reply_without_mention">グループチャットでメンションがなくても応答する（誰かの発言や画像投稿にも反応 / 上のグループ返信許可が ON のとき有効）</label>
+                <label class="checkline"><input type="checkbox" id="line_group_proactive_enabled">グループチャットでも自発会話を送信する（1対1とは別にグループへも1通送信・月間 Push 枠を消費・記憶非共有）</label>
+              </div>
+              <div class="field mt-12">
+                <label for="line_group_triggers">グループ内で反応する呼びかけワード（メンションなし応答が OFF のときの追加ワード・カンマ区切り・任意）</label>
+                <input id="line_group_triggers" placeholder="例: キャラ名, ねえ">
+              </div>
+              <div class="grid-two mt-12">
+                <div class="field">
+                  <label for="line_group_target_select">グループ自発会話の送信先（自動検出）</label>
+                  <select id="line_group_target_select">
+                    <option value="">自動選択（最後に活動したグループ）</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="line_group_proactive_target_id">グループ ID 手動指定（任意）</label>
+                  <input id="line_group_proactive_target_id" placeholder="空欄なら自動選択（C... / R...）">
+                </div>
+              </div>
+              <p id="lineKnownGroupsHint" class="help">1対1チャットでは画像添付の解析（1MiB自動圧縮対応）も利用できます。</p>
+
+              <div class="codie-card mt-12">
+                <div class="copy-row">
+                  <span class="codie-label">Tailscale Funnel 外部公開コマンド（おすすめ・無料・独自ドメイン不要）</span>
+                  <button type="button" id="lineCopyTailscaleBtn">コピー</button>
+                </div>
+                <pre id="lineTailscaleCmd" class="code-pre">tailscale funnel --bg --https=443 http://127.0.0.1:18091</pre>
+                <p class="help">発行された公開 URL（<code>https://&lt;PC名&gt;.&lt;tailnet名&gt;.ts.net</code>）の末尾に <code>/line/webhook</code> を付けて LINE Developers へ登録してください。詳しい手順は同梱の <code>LINE_SETUP.md</code> を参照してください（Cloudflare Tunnel やリバースプロキシでも同様に利用できます）。</p>
+              </div>
+            </div>
+
+            <div class="row buttons mt-12">
+              <button type="button" id="lineSaveBtn" class="accent-button">LINE 設定・認証情報を保存して適用</button>
+            </div>
+            <span id="lineSaveNote" class="help"></span>
+            <div id="lineErrorBox" class="error hidden"></div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="section-heading">
+            <span class="section-no">05</span>
+            <h2>LINE イベントログ</h2>
+          </div>
+          <div class="panel-body">
+            <pre id="lineEventsLog">まだ LINE イベントはありません。</pre>
+          </div>
+        </section>
+      </div>
     </div>
 
     <!-- ==================== RIGHT SIDEBAR (ALWAYS VISIBLE) ==================== -->
@@ -542,7 +774,7 @@
 
   <footer>
     <span id="dataDir"></span>
-    <span>Irodori Lab v0.3.0 · OpenAI互換 TTS &amp; 10スロット音声管理（PyTorch / speech.cpp 対応）</span>
+    <span>Irodori Lab v0.4.1 · OpenAI互換 TTS・10スロット音声管理・CODE27 LINE連携</span>
   </footer>
 </main>
 </body>

@@ -2,6 +2,10 @@
 
 package main
 
-func startTray(tooltip string, onOpen func(), onStopEngine func(), onExit func()) (func(), bool) {
+func activateExistingTrayInstance(instanceKey string) bool {
+	return false
+}
+
+func startTray(instanceKey, tooltip string, onOpen func(), onStopEngine func(), onExit func()) (func(), bool) {
 	return func() {}, false
 }
